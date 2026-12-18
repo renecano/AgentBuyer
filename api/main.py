@@ -305,7 +305,7 @@ def api_resume_mandate(mandate_id: str, principal: Principal = Depends(require_m
 # 7.2 (P-08): GET /merchant/catalog y POST /purchases/execute se retiraron con la
 # línea estricta (core/verify.py) y el catálogo inventado de VuelaYa. Las compras
 # pasan por /agent/run (agente del servidor) o por POST /verify (comercio/agente).
-# /merchant/search y /agent/run viven en sus routers (api/merchant.py, api/agent.py).
+# /agent/run vive en su router (api/agent.py).
 
 
 # Mandate Activity Trail for User
@@ -354,13 +354,15 @@ def api_verify_audit_integrity(principal: Principal = Depends(require_principal)
 
 
 # Include modular routers
+# (No hay rutas del comercio: GET /merchant/flights se retiró en el 7.2 con su catálogo
+# inventado, y POST /merchant/search en la Fase 12 porque lanzaba la búsqueda web pagada
+# sin las cuotas de P-16. La búsqueda solo ocurre dentro de POST /agent/run.)
 from api.agent import router as agent_router
 from api.audit import router as audit_router
 from api.auth import router as auth_router
 from api.disputes import router as disputes_router
 from api.escalations import router as escalations_router
 from api.keys import router as keys_router
-from api.merchant import router as merchant_router
 
 app.include_router(agent_router)
 app.include_router(audit_router)
@@ -368,7 +370,6 @@ app.include_router(auth_router)
 app.include_router(disputes_router)
 app.include_router(escalations_router)
 app.include_router(keys_router)
-app.include_router(merchant_router)
 
 try:
     from api.verify import router as verify_router

@@ -45,7 +45,6 @@ ENDPOINTS = {
     ("GET", "/mandates/mnd_x/activity"): (None, USER),
     ("POST", SERVICE_PROBE): (None, SERVICE),
     ("GET", "/disputes"): (None, USER),
-    ("POST", "/merchant/search"): ({}, USER),
 }
 
 BEARER_ENDPOINTS = {key: value for key, value in ENDPOINTS.items() if value[1] in (USER, ADMIN)}
@@ -321,7 +320,6 @@ EXPECTED_SECURITY = {
     ("POST", "/mandates/{mandate_id}/resume"): "bearer",
     ("GET", "/mandates/{mandate_id}/activity"): "bearer",
     ("GET", "/disputes"): "bearer",
-    ("POST", "/merchant/search"): "bearer",
     # 4.1: las rutas de React que seguían abiertas exigen sesión (P-04, P-05).
     ("POST", "/agent/run"): "bearer",
     ("GET", "/audit"): "bearer",
