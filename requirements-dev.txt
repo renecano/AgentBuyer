@@ -4,7 +4,7 @@
 
 # ── Directas ─────────────────────────────────────────────────────────────────
 pytest==9.1.1
-httpx==0.28.1              # requerido por fastapi.testclient
+httpx==0.29.0              # requerido por fastapi.testclient
 pytest-cov==7.1.0          # cobertura con umbral (8.2; fail_under en pyproject.toml)
 ruff==0.17.6               # lint + formato (8.2; configuración en pyproject.toml)
 mypy==2.4.1                # tipos, gradual (8.2; configuración en pyproject.toml)
