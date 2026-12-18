@@ -3,7 +3,10 @@ Purchase authorized
 
 {% if approved_by_person %}{% if holder_name %}{{ holder_name }}, you{% else %}You{% endif %} approved this purchase when Saturday asked for your review: it was outside the limits of the permission you signed on your device.{% else %}{% if holder_name %}{{ holder_name }}, Saturday{% else %}Saturday{% endif %} authorized this purchase under a permission you signed on your device.{% endif %}
 
-Item:             {{ description }}
+{% if demo_offer %}DEMO OFFER: this offer was generated for a demonstration, not found by a real search.
+The merchant and price are not real.
+
+{% endif %}Item:             {{ description }}
 Amount:           {{ amount }} {{ currency }}
 Merchant:         {{ merchant_name }} ({{ merchant_id }}, from the offer's web address)
 {% if offer_url %}Offer:            {{ offer_url }}

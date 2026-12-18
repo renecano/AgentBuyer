@@ -75,6 +75,7 @@ def _send_escalation_receipt(
             ledger_event_id=override_event["event_id"],
             holder_name=(mandate.get("human") or {}).get("display_name"),
             approved_by_person=True,
+            demo_offer=purchase.get("demo_offer") is True,
         )
     )
 

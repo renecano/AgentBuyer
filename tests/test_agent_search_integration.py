@@ -43,7 +43,7 @@ def web_mandate(allowed_merchants: list[str]) -> dict:
     return {
         "mandate_id": "mnd_web_001",
         "human": {"id": "hum_test", "name": "Test"},
-        "agent": {"id": "agt_test"},
+        "agent": {"id": "agt_saturday"},  # 9A: el agente que este servidor opera
         "constraints": {
             "max_amount_per_purchase": 150.00,
             "allowed_categories": ["travel.flights"],

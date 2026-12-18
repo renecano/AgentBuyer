@@ -7,7 +7,7 @@ import AccountView from "./components/AccountView";
 import AuditView from "./components/AuditView";
 import { request, requestWithTimeout } from "./lib/api";
 import { useAuth } from "./lib/AuthProvider";
-import { checkDetailLabel, checkRuleLabel, displayName, localizedText, mandateStatusLabel, saturdayStateLabel, verdictLabel, type MandateStatus } from "./lib/presentation";
+import { checkDetailLabel, checkRuleLabel, DEMO_MODE_NOTICE, DEMO_OFFER_BADGE, displayName, idleSearchCopy, isDemoSource, localizedText, mandateStatusLabel, saturdayStateLabel, searchingCopy, verdictLabel, type MandateStatus, type OfferSource } from "./lib/presentation";
 
 type LiveState = {
   status: MandateStatus;
@@ -46,7 +46,7 @@ type MandateRecord = {
   month_usage?: MonthUsage;
 };
 
-type Flight = { id: string; route: string; price_cents: number; category: string; merchant_id: string; merchant?: string; details?: string; url?: string; source?: "web" };
+type Flight = { id: string; route: string; price_cents: number; category: string; merchant_id: string; merchant?: string; details?: string; url?: string; source?: "web" | "demo" | "scenario" };
 type Check = { rule: string; pass: boolean; detail: string };
 type Verification = { attempt_id?: string; mandate_id?: string; verdict: "APPROVE" | "ESCALATE" | "REJECT"; checks: Check[]; human_readable?: string };
 type AgentRun = {
@@ -92,15 +92,15 @@ function wait(milliseconds: number) {
 }
 
 function merchantName(flight?: Flight | null) {
-  if (!flight) return "el comercio";
-  return flight.merchant ?? (flight.merchant_id ? displayName(flight.merchant_id) : "el comercio");
+  if (!flight) return "the merchant";
+  return flight.merchant ?? (flight.merchant_id ? displayName(flight.merchant_id) : "the merchant");
 }
 
 function toastFor(run: AgentRun, result: Verification): Omit<Toast, "id"> {
   const flight = run.selected_flight;
   const purchaseAmount = flight?.price_cents;
   const merchant = merchantName(flight);
-  if (result.verdict === "APPROVE") return { tone: "approve", message: `💳 Payment approved — ${amount(purchaseAmount)} at ${merchant}` };
+  if (result.verdict === "APPROVE") return { tone: "approve", message: `✓ Purchase authorized — ${amount(purchaseAmount)} at ${merchant}` };
   if (result.verdict === "ESCALATE") return { tone: "escalate", message: `⏸ Needs your approval — ${amount(purchaseAmount)} at ${merchant}` };
   const revoked = result.checks.some((check) => check.rule === "status" && !check.pass && check.detail.toLowerCase().includes("revocado"));
   return revoked
@@ -125,6 +125,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
   const [verification, setVerification] = useState<Verification | null>(null);
   const [pendingVerification, setPendingVerification] = useState<Verification | null>(null);
   const [activity, setActivity] = useState<AgentRun | null>(null);
+  const [offerSource, setOfferSource] = useState<OfferSource | null>(null);
   const [saturdayState, setSaturdayState] = useState<SaturdayState>("idle");
   const [busy, setBusy] = useState<"loading" | "running" | "revoking" | "refreshing" | "reviewing" | null>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -169,7 +170,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
   const offerNoun = isHotels ? "hotels" : "flights";
   const phaseCopy: Record<DecisionPhase, string> = {
     idle: "",
-    discovering: `Searching for real ${offerNoun} on the web…`,
+    discovering: searchingCopy(offerSource, offerNoun),
     evaluating: "Checking your limits…",
     choosing: "Picking the best option…",
     verifying: "Verifying with the gatekeeper…",
@@ -196,6 +197,16 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
     void loadMission(() => current);
     return () => { current = false; };
   }, [loadMission]);
+  // 9A: ¿búsqueda real o demo rotulada? El copy nunca promete una búsqueda real que
+  // el servidor no hará. Si no se puede saber, el copy es neutro.
+  useEffect(() => {
+    let current = true;
+    request<{ source: OfferSource }>("/agent/offer-source").then(
+      (data) => { if (current && (data.source === "web" || data.source === "demo")) setOfferSource(data.source); },
+      () => undefined,
+    );
+    return () => { current = false; };
+  }, []);
   useEffect(() => {
     if (!toast) return undefined;
     const timeout = window.setTimeout(() => setToast(null), 3000);
@@ -646,8 +657,12 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
             {phase === "discovering" && (
               <div className="search-live" role="status">
                 <span className="search-pulse" aria-hidden="true" />
-                <p>Saturday is searching for real {offerNoun} on the web…<br /><small>This can take up to a minute.</small></p>
+                <p>{offerSource === "demo" ? `Saturday is preparing demo ${offerNoun} (not a real search)…` : offerSource === "web" ? `Saturday is searching for real ${offerNoun} on the web…` : `Saturday is looking for ${offerNoun}…`}<br /><small>{offerSource === "demo" ? "Demo mode: no AI search is configured." : "This can take up to a minute."}</small></p>
               </div>
+            )}
+
+            {isDemoSource(activity?.discovery_source) && (
+              <p className="demo-notice" role="note" data-testid="demo-notice">{DEMO_MODE_NOTICE}</p>
             )}
 
             {phase !== "discovering" && noOffers && (
@@ -679,7 +694,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
                       <strong className="hero-route">{chosen.route.replace("->", " → ")}</strong>
                       <strong className="hero-price">{amount(chosen.price_cents)}</strong>
                     </div>
-                    <p className="hero-merchant">{merchantName(chosen)}{chosen.details ? ` · ${chosen.details}` : ""}</p>
+                    <p className="hero-merchant">{isDemoSource(chosen.source) && <span className="demo-badge">{DEMO_OFFER_BADGE}</span>}{merchantName(chosen)}{chosen.details ? ` · ${chosen.details}` : ""}</p>
                     <p className="hero-reason">{withinLimit ? "The cheapest option that meets your price condition." : "No option met your limit; it attempted the cheapest one available."}</p>
                     <span className={`hero-badge badge-${heroBadge.tone}`}>{heroBadge.text}</span>
                   </motion.article>
@@ -688,7 +703,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
                       <p className="other-options-title">Other options Saturday found</p>
                       {others.map((flight) => (
                         <div className="other-option" key={flight.id}>
-                          <span>{merchantName(flight)}{flight.details ? ` · ${flight.details}` : ""}</span>
+                          <span>{isDemoSource(flight.source) && <span className="demo-badge">{DEMO_OFFER_BADGE}</span>}{merchantName(flight)}{flight.details ? ` · ${flight.details}` : ""}</span>
                           <b>{amount(flight.price_cents)}</b>
                         </div>
                       ))}
@@ -706,7 +721,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
                     && flight.price_cents < (priceLimit ?? Number.POSITIVE_INFINITY);
                   return (
                     <motion.article className={`flight-card ${passesLimit ? "flight-eligible" : "flight-ineligible"}`} key={flight.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
-                      <div><p>{flight.route.replace("->", " → ")}</p><span>{merchantName(flight)}</span><em>{passesLimit ? "within your limit" : `exceeds ${amount(evaluationLimit, constraints.currency)}`}</em></div>
+                      <div><p>{flight.route.replace("->", " → ")}</p><span>{isDemoSource(flight.source) && <span className="demo-badge">{DEMO_OFFER_BADGE}</span>}{merchantName(flight)}</span><em>{passesLimit ? "within your limit" : `exceeds ${amount(evaluationLimit, constraints.currency)}`}</em></div>
                       <div className="flight-price"><strong>{amount(flight.price_cents)}</strong></div>
                     </motion.article>
                   );
@@ -721,7 +736,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
                     && flight.price_cents < (priceLimit ?? Number.POSITIVE_INFINITY);
                   return (
                     <motion.article className={`flight-card ${passesLimit ? "flight-eligible" : "flight-ineligible"}`} key={flight.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
-                      <div><p>{flight.route.replace("->", " → ")}</p><span>{merchantName(flight)}</span><em>{passesLimit ? "offer discovered" : `exceeds ${amount(evaluationLimit, constraints.currency)}`}</em></div>
+                      <div><p>{flight.route.replace("->", " → ")}</p><span>{isDemoSource(flight.source) && <span className="demo-badge">{DEMO_OFFER_BADGE}</span>}{merchantName(flight)}</span><em>{passesLimit ? "offer discovered" : `exceeds ${amount(evaluationLimit, constraints.currency)}`}</em></div>
                       <div className="flight-price"><strong>{amount(flight.price_cents)}</strong></div>
                     </motion.article>
                   );
@@ -730,7 +745,7 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
             )}
 
             {phase === "idle" && !activity && flights.length === 0 && !noOffers && (
-              <p className="empty-copy">{status === "revoked" ? "Mandate revoked — you can still run the agent to watch the attempt get blocked." : `Run Saturday: it will search for real ${offerNoun} on the web within your permission.`}</p>
+              <p className="empty-copy">{status === "revoked" ? "Mandate revoked — you can still run the agent to watch the attempt get blocked." : idleSearchCopy(offerSource, offerNoun)}</p>
             )}
           </aside>
 

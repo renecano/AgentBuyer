@@ -159,7 +159,16 @@ def test_bad_agent_signature_is_rejected(client, mine, forgery):
     if forgery == "garbage":
         body = {**attempt(mine), "nonce": secrets.token_hex(16), AGENT_SIGNATURE_FIELD: "00" * 64}
     elif forgery == "other_agent_key":
-        body = signed(attempt(mine), agent_id="agt_mallory")  # firmado por otro agente
+        # Firmado con una llave que NO es la del agente (la de un atacante): el servidor
+        # solo firma como su agente, así que la llave ajena se fabrica aquí.
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+
+        from core.agent_keys import attempt_signing_bytes
+
+        body = {**attempt(mine), "nonce": secrets.token_hex(16)}
+        body[AGENT_SIGNATURE_FIELD] = (
+            ed25519.Ed25519PrivateKey.generate().sign(attempt_signing_bytes(body)).hex()
+        )
     else:
         body = signed(attempt(mine))
         body = copy.deepcopy(body)

@@ -37,3 +37,19 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+
+  # 9A: imágenes base del Dockerfile (backend) y del staging (deploy/staging), fijadas
+  # por digest. Dependabot actualiza tag + digest con la misma regla de 14 días.
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  - package-ecosystem: docker-compose
+    directory: "/deploy/staging"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
