@@ -105,3 +105,76 @@ jobs:
       # npm audit lee package-lock.json sin instalar nada; cualquier severidad falla.
       - run: npm audit
         working-directory: frontend
+
+  # 9A: la imagen del backend se construye y se prueba EN MODO PRODUCCIÓN (sin
+  # AUTH_DEV_MODE) con el staging de docker compose (deploy/staging): backend + frontend
+  # estático + capturador SMTP. Secretos de prueba generados aquí (enmascarados), nunca
+  # en el repo. Humo de caja negra completo (scripts/staging_smoke.py) y arranques que
+  # DEBEN fallar (fail-closed).
+  docker-staging:
+    name: docker image + staging smoke (production mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # El humo es un cliente (httpx, de requirements-dev); la API corre en la imagen.
+      - run: pip install -r requirements-dev.txt
+      - name: Generate throwaway production secrets (masked)
+        run: |
+          jwt=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
+          service=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+          agent=$(python -m scripts.generate_agent_key | head -1 | cut -d= -f2)
+          for value in "$jwt" "$service" "$agent"; do echo "::add-mask::$value"; done
+          {
+            echo "JWT_SECRET=$jwt"
+            echo "SERVICE_API_KEY=$service"
+            echo "AGENT_SIGNING_KEY=$agent"
+          } >> "$GITHUB_ENV"
+      - name: Build the frontend for the staging API
+        working-directory: frontend
+        env:
+          VITE_API_BASE: http://localhost:18000
+        run: |
+          npm ci
+          npm run build
+      - name: Start staging (docker compose, production mode)
+        run: docker compose -f deploy/staging/docker-compose.yml up -d --build --wait --wait-timeout 180
+      - name: The API runs as a non-root user without dev mode
+        run: |
+          test "$(docker compose -f deploy/staging/docker-compose.yml exec -T api id -u)" = "10001"
+          docker compose -f deploy/staging/docker-compose.yml exec -T api sh -c 'test -z "${AUTH_DEV_MODE:-}"'
+          curl -fsS http://127.0.0.1:18080/ | grep -q '<div id="root">'
+      - name: Black-box smoke (login by email code, enroll, sign, buy, revoke, ledger)
+        run: python -m scripts.staging_smoke --api http://127.0.0.1:18000 --mailpit http://127.0.0.1:18025 --expect-offer-source demo
+      - name: Data and ledger survive a restart
+        run: |
+          docker compose -f deploy/staging/docker-compose.yml restart api
+          docker compose -f deploy/staging/docker-compose.yml up -d --wait --wait-timeout 120 api
+          docker compose -f deploy/staging/docker-compose.yml exec -T api python -m scripts.verify_ledger
+      - name: Startup is fail-closed without required secrets
+        run: |
+          expect_refusal() {
+            if docker run --rm "$@" agentbuyer-api:staging > out.log 2>&1; then
+              echo "::error::the API started with an invalid configuration"; exit 1
+            fi
+            grep -q "AgentBuyer API cannot start" out.log
+          }
+          expect_refusal -e AGENT_SIGNING_KEY                                  # sin JWT_SECRET
+          expect_refusal -e JWT_SECRET                                         # sin AGENT_SIGNING_KEY
+          expect_refusal -e JWT_SECRET -e AGENT_SIGNING_KEY -e OFFER_SOURCE=web  # búsqueda real sin llave
+          expect_refusal -e JWT_SECRET -e AGENT_SIGNING_KEY -e SMTP_SECURITY=none -e SMTP_HOST=smtp.example.com
+      - name: Staging logs (secrets are masked)
+        if: always()
+        run: docker compose -f deploy/staging/docker-compose.yml logs --no-color api | tail -n 200
+      - name: Stop staging
+        if: always()
+        run: docker compose -f deploy/staging/docker-compose.yml down -v

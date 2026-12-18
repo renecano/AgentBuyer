@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
+import ssl
 from dataclasses import dataclass
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -43,6 +44,18 @@ DEFAULT_SMTP_HOST = "smtp.gmail.com"
 DEFAULT_SMTP_PORT = 465
 DEFAULT_SMTP_TIMEOUT_SECONDS = 10
 RECEIPT_SUBJECT = "Purchase authorized under your permission"
+# 9A: cómo se protege la conexión SMTP. "ssl" (TLS implícito, 465) es el default;
+# "starttls" (587) es lo que ofrecen la mayoría de los proveedores transaccionales;
+# "none" es SOLO para un capturador local (staging local, docs/DEPLOY.md): no envía
+# credenciales nunca y solo se acepta con un host de loopback o un nombre de servicio
+# de red privada sin puntos (p. ej. "mailpit" en docker compose).
+SMTP_SECURITY_MODES = ("ssl", "starttls", "none")
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+class SmtpConfigError(RuntimeError):
+    """SMTP_SECURITY inválido, o "none" hacia un host que no es local."""
+
 
 # Autoescape para las plantillas HTML; el texto plano no es HTML. StrictUndefined: una
 # variable que falta es un error, no un hueco silencioso en el correo.
@@ -61,6 +74,7 @@ class SmtpConfig:
     host: str
     port: int
     timeout_seconds: int
+    security: str = "ssl"
 
     @classmethod
     def from_env(cls) -> SmtpConfig:
@@ -70,10 +84,25 @@ class SmtpConfig:
             host=(os.environ.get("SMTP_HOST") or "").strip() or DEFAULT_SMTP_HOST,
             port=env_positive_int("SMTP_PORT", DEFAULT_SMTP_PORT),
             timeout_seconds=env_positive_int("SMTP_TIMEOUT_SECONDS", DEFAULT_SMTP_TIMEOUT_SECONDS),
+            security=(os.environ.get("SMTP_SECURITY") or "ssl").strip().lower(),
         )
+
+    def validate(self) -> None:
+        """Fail-closed: un modo desconocido, o texto plano hacia un host público."""
+        if self.security not in SMTP_SECURITY_MODES:
+            raise SmtpConfigError(f"SMTP_SECURITY must be one of: {', '.join(SMTP_SECURITY_MODES)}.")
+        host = self.host.strip().lower()
+        if self.security == "none" and host not in _LOOPBACK_HOSTS and "." in host:
+            raise SmtpConfigError(
+                "SMTP_SECURITY=none is only for a local capture server (loopback or a private "
+                "service name such as 'mailpit'); use ssl or starttls for a real SMTP server."
+            )
 
     @property
     def configured(self) -> bool:
+        # Sin TLS no hay login (nunca se mandan credenciales en claro): basta el remitente.
+        if self.security == "none":
+            return bool(self.user)
         return bool(self.user and self.password)
 
     @property
@@ -81,11 +110,27 @@ class SmtpConfig:
         return f"Saturday Agent <{self.user}>" if self.user else "Saturday Agent <no-reply@example.com>"
 
 
+def validate_smtp_config() -> None:
+    """Al arrancar (api/main.py): la configuración SMTP presente debe ser válida."""
+    SmtpConfig.from_env().validate()
+
+
 def _deliver(config: SmtpConfig, message, recipient: str) -> None:
-    """Envía por SMTP con TLS implícito y timeout. Lanza la excepción del envío."""
-    with smtplib.SMTP_SSL(config.host, config.port, timeout=config.timeout_seconds) as server:
-        server.login(config.user, config.password)
-        server.sendmail(config.user, [recipient], message.as_string())
+    """Envía por SMTP con timeout según SMTP_SECURITY. Lanza la excepción del envío."""
+    config.validate()
+    if config.security == "none":
+        with smtplib.SMTP(config.host, config.port, timeout=config.timeout_seconds) as plain:
+            plain.sendmail(config.user, [recipient], message.as_string())
+        return
+    if config.security == "starttls":
+        with smtplib.SMTP(config.host, config.port, timeout=config.timeout_seconds) as server:
+            server.starttls(context=ssl.create_default_context())
+            server.login(config.user, config.password)
+            server.sendmail(config.user, [recipient], message.as_string())
+        return
+    with smtplib.SMTP_SSL(config.host, config.port, timeout=config.timeout_seconds) as secure:
+        secure.login(config.user, config.password)
+        secure.sendmail(config.user, [recipient], message.as_string())
 
 
 # ── Códigos OTP ─────────────────────────────────────────────────────────────
@@ -176,6 +221,9 @@ class PurchaseReceipt:
     # 8.3: la compra la aprobó la PERSONA al revisar una escalación (no el mandato solo).
     # El recibo lo dice tal cual (R12): no fue Saturday quien la autorizó.
     approved_by_person: bool = False
+    # 9A: la oferta fue de DEMOSTRACIÓN (sin OpenAI, core/offer_source), no de una
+    # búsqueda real. El recibo lo dice tal cual (R12).
+    demo_offer: bool = False
 
 
 def _http_url(url: str | None) -> str | None:
@@ -206,6 +254,7 @@ def render_purchase_receipt(receipt: PurchaseReceipt) -> tuple[str, str, str]:
         "attempt_id": receipt.attempt_id,
         "ledger_event_id": receipt.ledger_event_id,
         "approved_by_person": receipt.approved_by_person,
+        "demo_offer": receipt.demo_offer,
     }
     text = _templates.get_template("purchase_receipt.txt.j2").render(context)
     html = _templates.get_template("purchase_receipt.html.j2").render(context)

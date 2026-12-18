@@ -19,6 +19,7 @@ from api.security import (
     require_principal,
 )
 from audit.log import LedgerIntegrityError, append_entry, audit_ledger, get_trail_for
+from core.agent_keys import AgentKeyConfigError, validate_agent_key_config
 from core.auth_config import ServiceKeyConfigError, validate_service_key_config
 from core.auth_tokens import TokenConfigError, validate_token_config
 from core.db import DatabaseConfigError, get_engine, validate_database_config
@@ -31,6 +32,8 @@ from core.mandate_store import (
     period_usage,
     revoke_mandate as store_revoke_mandate,
 )
+from core.notifications import SmtpConfigError, validate_smtp_config
+from core.offer_source import OfferSourceConfigError, validate_offer_source_config
 from core.signed_mandates import (
     SignedMandateError,
     build_signed_mandate,
@@ -61,6 +64,32 @@ async def lifespan(_app: FastAPI):
     try:
         validate_service_key_config()
     except ServiceKeyConfigError as error:
+        startup_logger.critical("AgentBuyer API cannot start: %s", error)
+        raise
+    # 9A: la identidad del agente (AGENT_SIGNING_KEY) es obligatoria fuera de desarrollo
+    # y debe estar bien formada; la pubkey (pública) queda en el log para reconocerla.
+    try:
+        agent_public = validate_agent_key_config()
+    except AgentKeyConfigError as error:
+        startup_logger.critical("AgentBuyer API cannot start: %s", error)
+        raise
+    if agent_public is not None:
+        startup_logger.info("agent signing key loaded (public key %s…)", agent_public[:16])
+    # 9A: de dónde salen las ofertas. OFFER_SOURCE=web sin OPENAI_API_KEY no arranca;
+    # en modo demo se avisa al arrancar (las ofertas van rotuladas en la UI y el ledger).
+    try:
+        offer_source = validate_offer_source_config()
+    except OfferSourceConfigError as error:
+        startup_logger.critical("AgentBuyer API cannot start: %s", error)
+        raise
+    if offer_source == "demo":
+        startup_logger.warning(
+            "offer source: DEMO (no OPENAI_API_KEY). Offers are labeled demo offers, never a real search."
+        )
+    # 9A: SMTP_SECURITY válido; texto plano solo hacia un capturador local.
+    try:
+        validate_smtp_config()
+    except SmtpConfigError as error:
         startup_logger.critical("AgentBuyer API cannot start: %s", error)
         raise
     # 6.2: la base es obligatoria fuera de desarrollo y se migra a la última versión

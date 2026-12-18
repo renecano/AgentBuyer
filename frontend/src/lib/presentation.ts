@@ -60,9 +60,11 @@ export function displayName(value: string): string {
   };
   if (exactLabels[value]) return exactLabels[value];
   if (/^fly_vy_\d+$/.test(value)) return `Flight ${Number(value.slice(-3))}`;
-  if (value.startsWith("mch_")) return value.slice(4).replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-  if (value.startsWith("travel.")) return value.slice(7).replace(/\b\w/g, (letter) => letter.toUpperCase());
-  if (value.startsWith("mnd_")) return `Mandate ${value.slice(4).replace(/_/g, " ")}`;
+  // 9A: solo un id COMPLETO es un id; una frase que empieza con "mch_…" no se
+  // capitaliza entera ("Vuelaya Matches The Offer'S Domain").
+  if (/^mch_[a-z0-9_]+$/.test(value)) return value.slice(4).replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  if (/^travel\.[a-z0-9_]+$/.test(value)) return value.slice(7).replace(/\b\w/g, (letter) => letter.toUpperCase());
+  if (/^mnd_[a-z0-9_]+$/.test(value)) return `Mandate ${value.slice(4).replace(/_/g, " ")}`;
 
   let readable = value;
   for (const [technical, label] of Object.entries(exactLabels)) {
@@ -127,6 +129,37 @@ export function checkRuleLabel(rule: string): string {
     uses: "Uses remaining",
     "condition.price_below": "Price condition",
     "engine.internal_error": "Engine error",
+    human_review: "Your review",
   };
-  return labels[rule] ?? displayName(rule);
+  if (labels[rule]) return labels[rule];
+  // 9A: una regla sin etiqueta nunca se muestra cruda ("some_rule" → "Some rule").
+  const readable = displayName(rule).replace(/[_.]+/g, " ").trim();
+  return readable ? readable.charAt(0).toUpperCase() + readable.slice(1) : "Check";
 }
+
+/** 9A: de dónde salen las ofertas. "demo" = ofertas de demostración rotuladas (sin
+ * OpenAI); "web" = búsqueda real. La UI nunca presenta una demo como búsqueda real. */
+export type OfferSource = "web" | "demo";
+
+export const DEMO_OFFER_BADGE = "Demo offer";
+
+export function isDemoSource(source: string | null | undefined): boolean {
+  return source === "demo";
+}
+
+export function searchingCopy(source: OfferSource | null, noun: string): string {
+  if (source === "demo") return `Preparing demo ${noun} (not a real search)…`;
+  if (source === "web") return `Searching for real ${noun} on the web…`;
+  return `Looking for ${noun}…`;
+}
+
+export function idleSearchCopy(source: OfferSource | null, noun: string): string {
+  if (source === "demo") {
+    return `Run Saturday: with no AI search configured, it will use clearly labeled demo ${noun} — not a real search — within your permission.`;
+  }
+  if (source === "web") return `Run Saturday: it will search for real ${noun} on the web within your permission.`;
+  return `Run Saturday: it will look for ${noun} within your permission.`;
+}
+
+export const DEMO_MODE_NOTICE =
+  "Demo mode: these offers were generated for a demonstration, not found by a real search. Merchants and prices are not real.";

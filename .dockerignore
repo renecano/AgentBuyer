@@ -1,0 +1,19 @@
+# Contexto de build de la imagen del backend (Dockerfile): solo lo que la imagen copia.
+# Nunca entran secretos (.env), bases locales, cachés, tests ni el frontend.
+**
+!requirements.txt
+!alembic.ini
+!api/
+!audit/
+!core/
+!engine/
+!mandate/
+!migrations/
+!scripts/
+!shared/
+!templates/
+**/__pycache__/
+**/*.pyc
+**/tests/
+**/.env
+**/.env.*

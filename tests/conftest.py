@@ -8,6 +8,8 @@ from core.auth_tokens import ROLE_ADMIN, create_access_token
 
 # Clave SOLO para la suite (>= 32 bytes). No es la clave de desarrollo del código.
 TEST_JWT_SECRET = "pytest-only-jwt-secret-not-used-anywhere-else-0123456789"
+# Llave del agente SOLO para la suite (9A): la API la exige fuera de desarrollo.
+TEST_AGENT_SIGNING_KEY = "a9" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +19,16 @@ def auth_config(monkeypatch):
     producción. Aísla la suite del .env y del entorno de quien la corre; los tests
     que prueban otras combinaciones las sobrescriben con monkeypatch."""
     monkeypatch.setenv("JWT_SECRET", TEST_JWT_SECRET)
+    monkeypatch.setenv("AGENT_SIGNING_KEY", TEST_AGENT_SIGNING_KEY)
     monkeypatch.delenv("AUTH_DEV_MODE", raising=False)
+    # 9A: la suite recorre el camino de búsqueda REAL (fuente "web") con la red
+    # simulada: se parcha merchant_search._call_web_search, y sin parchar no hay llave
+    # (get_llm falla → sin ofertas; R15). Solo la decisión de la fuente cree que hay
+    # llave; el firewall semántico sigue viendo la configuración real (sin llave). Los
+    # tests de core/offer_source fijan su propia configuración.
+    monkeypatch.delenv("OFFER_SOURCE", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("core.offer_source.llm_configured", lambda: True)
     monkeypatch.delenv("JWT_TTL_SECONDS", raising=False)
     # Sin admins ni keys de servicio salvo que el test las configure (fail-closed).
     monkeypatch.delenv("ADMIN_EMAILS", raising=False)

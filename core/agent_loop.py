@@ -7,6 +7,7 @@ from core.mandate_store import get_mandate, get_mandate_signer
 from core.merchant_identity import merchant_id_from_url
 from core.merchant_search import search_merchant_offers
 from core.money import format_money, is_cents
+from core.offer_source import SOURCE_DEMO, current_offer_source, demo_offers
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +25,23 @@ def _category_key(mandate: dict) -> str:
     return "hotels" if taxon == "travel.hotels" else "flights"
 
 
-def _discover_offers(category_key: str, search_fields: dict | None) -> tuple[list[dict], str]:
-    """Descubre ofertas (vuelos u hoteles) SOLO con búsqueda web real.
+def _discover_offers(
+    category_key: str, search_fields: dict | None, mandate: dict | None = None
+) -> tuple[list[dict], str]:
+    """Descubre ofertas (vuelos u hoteles) con búsqueda web real o, sin OpenAI (9A,
+    core/offer_source), con ofertas de DEMOSTRACIÓN rotuladas como tales.
 
     Si no hay campos de búsqueda o la búsqueda no devuelve ofertas, regresa
     una lista vacía: el llamador informa "no encontré ofertas" en vez de
-    inventar datos de un catálogo falso.
+    inventar datos. Devuelve (ofertas, fuente) con fuente "web" o "demo".
     """
+    source = current_offer_source()
     if isinstance(search_fields, dict) and search_fields:
-        offers = search_merchant_offers(category_key, search_fields)
+        offers = (
+            demo_offers(category_key, search_fields, mandate or {})
+            if source == SOURCE_DEMO
+            else search_merchant_offers(category_key, search_fields)
+        )
         if offers:
             if category_key == "hotels":
                 nights = search_fields.get("nights")
@@ -57,13 +66,13 @@ def _discover_offers(category_key: str, search_fields: dict | None) -> tuple[lis
                     "merchant": offer["merchant"],
                     "details": offer["details"],
                     "url": offer["url"],
-                    "source": "web",
+                    "source": source,
                 }
                 for index, offer in enumerate(offers)
                 if merchant_id_from_url(offer["url"]) is not None
             ]
-            return found, "web"
-    return [], "web"
+            return found, source
+    return [], source
 
 
 def _limits(mandate: dict) -> tuple[int | None, int | None]:
@@ -191,6 +200,12 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
 
     category_key = _category_key(mandate)
     cap, below = _limits(mandate)
+    agent_id = mandate.get("agent", {}).get("id", "agent_marta")
+    # 9A: ANTES de buscar (no se gasta una búsqueda): fuera de desarrollo el servidor
+    # solo firma como su agente (AGENT_SIGNING_KEY); otro agente → UnknownAgentError.
+    from core.agent_keys import ensure_agent_can_sign
+
+    ensure_agent_can_sign(agent_id)
     if scenario:
         # Sin búsqueda web (no gasta OpenAI): la oferta del escenario es sintética.
         live_status = record["live_state"]["status"] if record is not None else "missing"
@@ -199,7 +214,10 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
             "scenario",
         )
     else:
-        flights_seen, discovery_source = _discover_offers(category_key, search_fields)
+        flights_seen, discovery_source = _discover_offers(category_key, search_fields, mandate)
+    is_demo = discovery_source == SOURCE_DEMO
+    # 9A: el ledger dice de dónde salieron las ofertas (una demo nunca pasa por real).
+    source_field = {"offer_source": discovery_source} if not scenario else {}
 
     if not flights_seen:
         message = "Saturday couldn't find offers right now. No purchase attempt was made; try again."
@@ -207,7 +225,12 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
             {
                 "type": "agent_run",
                 "mandate_id": mandate_id,
-                "summary": "The web search returned no offers; the agent did not attempt any purchase.",
+                **source_field,
+                "summary": (
+                    "No demo offers could be prepared (search details missing); the agent did not attempt any purchase."
+                    if is_demo
+                    else "The web search returned no offers; the agent did not attempt any purchase."
+                ),
             }
         )
         return {
@@ -231,7 +254,7 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
             + (f", price_below {format_money(below)} USD" if below is not None else "")
             + "). No purchase was attempted."
         )
-        append_entry({"type": "agent_run", "mandate_id": mandate_id, "summary": message})
+        append_entry({"type": "agent_run", "mandate_id": mandate_id, **source_field, "summary": message})
         return {
             "mandate_id": mandate_id,
             "attempt_id": None,
@@ -245,7 +268,6 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
         }
     selected_flight = min(eligible, key=lambda flight: flight["price_cents"])
     attempt_id = f"att_agent_{uuid.uuid4().hex[:12]}"
-    agent_id = mandate.get("agent", {}).get("id", "agent_marta")
     import api.verify as verify_api  # reloj y formato de /verify (los tests sustituyen el reloj)
 
     attempt = {
@@ -300,7 +322,12 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
         )
         if scenario
         else (
-            f"Found {len(flights_seen)} {'hotels' if category_key == 'hotels' else 'flights'} on the web (real search). "
+            (
+                f"Prepared {len(flights_seen)} DEMO {'hotels' if category_key == 'hotels' else 'flights'} "
+                "(demo offers, not a real search: no OpenAI key is configured). "
+                if is_demo
+                else f"Found {len(flights_seen)} {'hotels' if category_key == 'hotels' else 'flights'} on the web (real search). "
+            )
             + (
                 f"Applied the price_below limit of {format_money(below)} USD and "
                 if below is not None
@@ -321,6 +348,7 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
             "mandate_id": mandate_id,
             "attempt_id": attempt_id,
             "verdict": verdict,
+            **source_field,
             "summary": story,
         }
     )
@@ -331,7 +359,12 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
                 "mandate_id": mandate_id,
                 "attempt_id": attempt_id,
                 "verdict": "APPROVE",
-                "summary": f"Purchase completed by Saturday: {selected_flight['route']} for {format_money(selected_flight['price_cents'])} USD.",
+                **source_field,
+                "summary": (
+                    f"Purchase completed by Saturday on a DEMO offer (not from a real search): {selected_flight['route']} for {format_money(selected_flight['price_cents'])} USD."
+                    if is_demo
+                    else f"Purchase completed by Saturday: {selected_flight['route']} for {format_money(selected_flight['price_cents'])} USD."
+                ),
             }
         )
         # 7.1 (P-07): el recibo es un servicio interno que dispara la compra, con los
@@ -355,6 +388,7 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
                 offer_url=purchase["metadata"].get("url"),
                 ledger_event_id=completed_event["event_id"],
                 holder_name=(mandate.get("human") or {}).get("display_name"),
+                demo_offer=is_demo,
             )
         )
     return {

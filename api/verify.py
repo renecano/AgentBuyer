@@ -122,6 +122,8 @@ def receipt_details(purchase: dict) -> dict:
         "currency": text(purchase.get("currency")),
         "description": text(purchase.get("description")),
         "offer_url": text(metadata.get("url")) if isinstance(metadata, dict) else None,
+        # 9A: una oferta de demostración lo sigue diciendo en el recibo tras aprobarla.
+        "demo_offer": isinstance(metadata, dict) and metadata.get("source") == "demo",
     }
 
 
@@ -277,7 +279,7 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: str | None = N
             security_checks,
             "Purchase rejected: the agent does not match the mandate.",
         )
-    security_checks.append({"rule": "agent_identity", "pass": True, "detail": "Agente autorizado."})
+    security_checks.append({"rule": "agent_identity", "pass": True, "detail": "Authorized agent."})
 
     # 2b'. Si el intento declara la firma del agente, debe ser del agente que lo
     # presenta y sobre ESTE intento (4.2). Declarada y falsa → REJECT.
