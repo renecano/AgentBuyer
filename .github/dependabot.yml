@@ -1,5 +1,11 @@
 # Dependabot (8.2): propone PRs de actualización; nada se mergea sin el CI en verde.
 # Los PRs de seguridad llegan aparte de este calendario (alertas del repo).
+#
+# Cooldown de 14 días (18 dic 2026): la regla de cadena de suministro del proyecto es usar
+# solo versiones publicadas hace al menos 14 días (una versión recién publicada es la que
+# más riesgo tiene de venir comprometida o rota). `cooldown` solo afecta a las
+# actualizaciones de VERSIÓN: las de SEGURIDAD llegan sin espera, a propósito.
+# Al revisar un PR se comprueba igual la fecha de publicación (regla, no solo config).
 version: 2
 updates:
   - package-ecosystem: pip
@@ -8,6 +14,8 @@ updates:
       interval: weekly
     # Los requirements*.txt son un lock completo: un PR por paquete, para revisar cada uno.
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 14
 
   - package-ecosystem: npm
     directory: "/frontend"
@@ -20,8 +28,12 @@ updates:
         patterns: ["vite", "vitest", "@vitest/*", "@vitejs/*"]
       eslint:
         patterns: ["eslint", "@eslint/*", "typescript-eslint", "eslint-plugin-*", "globals"]
+    cooldown:
+      default-days: 14
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
