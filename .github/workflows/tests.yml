@@ -111,6 +111,45 @@ jobs:
   # estático + capturador SMTP. Secretos de prueba generados aquí (enmascarados), nunca
   # en el repo. Humo de caja negra completo (scripts/staging_smoke.py) y arranques que
   # DEBEN fallar (fail-closed).
+  e2e:
+    # Fase 11: Playwright con Chromium real contra el backend REAL (uvicorn, base nueva,
+    # ofertas demo rotuladas) y el frontend compilado. Job aparte: corre en paralelo con
+    # los rápidos y no los retrasa.
+    name: e2e (Playwright, Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -r requirements.txt
+      - name: Install the frontend and Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: End-to-end journey and session cases
+        working-directory: frontend
+        env:
+          E2E_PYTHON: python
+        run: npm run e2e
+      - name: Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-e2e
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7
+
   docker-staging:
     name: docker image + staging smoke (production mode)
     runs-on: ubuntu-latest
@@ -155,6 +194,18 @@ jobs:
           curl -fsS http://127.0.0.1:18080/ | grep -q '<div id="root">'
       - name: Black-box smoke (login by email code, enroll, sign, buy, revoke, ledger)
         run: python -m scripts.staging_smoke --api http://127.0.0.1:18000 --mailpit http://127.0.0.1:18025 --expect-offer-source demo
+      # El mismo humo de navegador que se correrá en vivo en la 9B (e2e/smoke.spec.ts), aquí
+      # con Mailpit: además del modo de solo lectura, el flujo completo con el código por correo.
+      - name: Browser smoke against staging (Playwright, production mode)
+        working-directory: frontend
+        env:
+          E2E_SMOKE_URL: http://127.0.0.1:18080
+          E2E_SMOKE_API_URL: http://localhost:18000
+          E2E_SMOKE_EXPECT_SOURCE: demo
+          E2E_SMOKE_MAILPIT_URL: http://127.0.0.1:18025
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e:smoke
       - name: Data and ledger survive a restart
         run: |
           docker compose -f deploy/staging/docker-compose.yml restart api

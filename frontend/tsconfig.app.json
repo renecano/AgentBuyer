@@ -15,7 +15,9 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    // Solo tipos de navegador: @types/node (para el E2E) no debe colarse en la app.
+    "types": []
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts", "src/test"]
