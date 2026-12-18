@@ -1,6 +1,7 @@
 """Paso 5.3 (P-15): un solo cliente LLM y heurísticas sin trucos. Hermético: el
 cliente se sustituye (core.llm.set_llm_client) o se intercepta el SDK; nada sale a
 la red ni a OpenAI."""
+
 import json
 import logging
 import secrets
@@ -10,9 +11,8 @@ import openai
 import pytest
 from fastapi.testclient import TestClient
 
-import core.llm as llm
 from api.main import app
-from core import mandate_store, merchant_search
+from core import llm, mandate_store, merchant_search
 from core.auth_tokens import create_access_token
 from core.llm import DEFAULT_MODEL, LLMConfig, LLMError, OpenAIResponsesClient, get_llm, set_llm_client
 from core.merchant_identity import merchant_id_from_url
@@ -54,6 +54,7 @@ def no_real_llm(monkeypatch):
 
 # ── El cliente único ────────────────────────────────────────────────────────
 
+
 def test_without_api_key_the_llm_is_unavailable_not_guessed():
     assert llm.llm_configured() is False
     with pytest.raises(LLMError) as raised:
@@ -90,6 +91,7 @@ def sdk_client(monkeypatch, behaviour):
     def create(**kwargs):
         calls.append(kwargs)
         return behaviour()
+
     monkeypatch.setattr(client._client.responses, "create", create)
     return client, calls
 
@@ -97,14 +99,25 @@ def sdk_client(monkeypatch, behaviour):
 REQUEST = httpx.Request("POST", "https://api.openai.com/v1/responses")
 
 
-@pytest.mark.parametrize("error, kind", [
-    (lambda: openai.APITimeoutError(request=REQUEST), "timeout"),
-    (lambda: openai.AuthenticationError(f"Incorrect API key provided: {SECRET}", response=httpx.Response(401, request=REQUEST), body={"error": {"message": SECRET}}), "upstream"),
-    (lambda: openai.APIConnectionError(request=REQUEST), "upstream"),
-])
+@pytest.mark.parametrize(
+    "error, kind",
+    [
+        (lambda: openai.APITimeoutError(request=REQUEST), "timeout"),
+        (
+            lambda: openai.AuthenticationError(
+                f"Incorrect API key provided: {SECRET}",
+                response=httpx.Response(401, request=REQUEST),
+                body={"error": {"message": SECRET}},
+            ),
+            "upstream",
+        ),
+        (lambda: openai.APIConnectionError(request=REQUEST), "upstream"),
+    ],
+)
 def test_sdk_failures_become_llm_errors_without_leaking_secrets(monkeypatch, caplog, error, kind):
     def boom():
         raise error()
+
     client, _ = sdk_client(monkeypatch, boom)
     with caplog.at_level(logging.DEBUG, logger="core.llm"), pytest.raises(LLMError) as raised:
         client.structured(system="s", user="u", schema_name="x", schema={"type": "object"})
@@ -124,7 +137,10 @@ def test_malformed_structured_answer_is_an_error(monkeypatch, output_text):
 def test_an_answer_cut_by_the_token_budget_is_not_used(monkeypatch, operation):
     """Una respuesta incompleta (p. ej. choca con max_output_tokens) puede ser JSON válido
     a medias o texto truncado: no se usa."""
-    client, _ = sdk_client(monkeypatch, lambda: type("R", (), {"status": "incomplete", "output_text": '{"verdict": "APPROVE"}'})())
+    client, _ = sdk_client(
+        monkeypatch,
+        lambda: type("R", (), {"status": "incomplete", "output_text": '{"verdict": "APPROVE"}'})(),
+    )
     with pytest.raises(LLMError) as raised:
         if operation == "structured":
             client.structured(system="s", user="u", schema_name="x", schema={"type": "object"})
@@ -135,7 +151,9 @@ def test_an_answer_cut_by_the_token_budget_is_not_used(monkeypatch, operation):
 
 def test_structured_and_web_search_requests_have_the_right_shape(monkeypatch):
     client, calls = sdk_client(monkeypatch, lambda: type("R", (), {"output_text": '{"ok": true}'})())
-    assert client.structured(system="sys", user="usr", schema_name="audit", schema={"type": "object"}) == {"ok": True}
+    assert client.structured(system="sys", user="usr", schema_name="audit", schema={"type": "object"}) == {
+        "ok": True
+    }
     client.web_search("find flights")
     structured, search = calls
     assert structured["max_output_tokens"] == search["max_output_tokens"] == 2000
@@ -146,20 +164,34 @@ def test_structured_and_web_search_requests_have_the_right_shape(monkeypatch):
 
 # ── Firewall semántico ──────────────────────────────────────────────────────
 
-MANDATE = {"max_amount_per_purchase_cents": 15000, "currency": "USD", "allowed_categories": ["travel.flights"]}
+MANDATE = {
+    "max_amount_per_purchase_cents": 15000,
+    "currency": "USD",
+    "allowed_categories": ["travel.flights"],
+}
 
 
 def firewall(description: str, price_cents: int = 12000) -> dict:
-    return auditoria_cognitiva_firewall(mandate_constraints=MANDATE, title=description, description=description,
-                                        price_cents=price_cents, category="travel.flights", metadata={})
+    return auditoria_cognitiva_firewall(
+        mandate_constraints=MANDATE,
+        title=description,
+        description=description,
+        price_cents=price_cents,
+        category="travel.flights",
+        metadata={},
+    )
 
 
-@pytest.mark.parametrize("fake", [
-    FakeLLM(error=LLMError("timeout", "slow")),
-    FakeLLM(error=LLMError("malformed", "bad")),
-    FakeLLM(answer={"verdict": "MAYBE", "risks": [], "summary": "?"}),
-    FakeLLM(answer={"verdict": "APPROVE", "risks": []}),  # sin summary
-], ids=["timeout", "malformed", "unknown-verdict", "missing-summary"])
+@pytest.mark.parametrize(
+    "fake",
+    [
+        FakeLLM(error=LLMError("timeout", "slow")),
+        FakeLLM(error=LLMError("malformed", "bad")),
+        FakeLLM(answer={"verdict": "MAYBE", "risks": [], "summary": "?"}),
+        FakeLLM(answer={"verdict": "APPROVE", "risks": []}),  # sin summary
+    ],
+    ids=["timeout", "malformed", "unknown-verdict", "missing-summary"],
+)
 def test_firewall_llm_failures_never_approve(fake):
     set_llm_client(fake)
     result = firewall("Flight BUE-COR")
@@ -171,7 +203,10 @@ def test_firewall_uses_the_llm_verdict_when_valid():
     assert firewall("Flight BUE-COR")["veredicto"] == "REJECT"
 
 
-@pytest.mark.parametrize("description", ["Flight 10:20 departure, seat 20A", "Vuelo AR1020, 20 kg de equipaje", "Hotel near terminal 10"])
+@pytest.mark.parametrize(
+    "description",
+    ["Flight 10:20 departure, seat 20A", "Vuelo AR1020, 20 kg de equipaje", "Hotel near terminal 10"],
+)
 def test_heuristic_no_longer_flags_charges_because_of_a_10_or_20(description):
     """Antes: "upgrade"/"extra" + un "10" o "20" en cualquier parte = cargo oculto."""
     assert firewall(description)["veredicto"] == "APPROVE"
@@ -196,6 +231,7 @@ def test_heuristic_reads_english_and_spanish_and_says_what_it_found():
 
 # ── El LLM nunca aprueba lo que el código no aprobó; ESCALATE escala ────────
 
+
 @pytest.fixture()
 def client(monkeypatch):
     monkeypatch.setattr(merchant_search, "_call_web_search", lambda prompt: "[]")
@@ -207,20 +243,40 @@ def client(monkeypatch):
 
 @pytest.fixture()
 def mine(signed_poster, service_key) -> str:
-    signed_poster.create({
-        "mandate_id": "mnd_llm", "human": {"id": "hum_x", "display_name": "X"}, "agent": {"id": "agt_saturday"},
-        "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
-        "constraints": {"max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-                        "allowed_merchants": ["mch_vuelaya"], "max_uses": 3},
-    })
+    signed_poster.create(
+        {
+            "mandate_id": "mnd_llm",
+            "human": {"id": "hum_x", "display_name": "X"},
+            "agent": {"id": "agt_saturday"},
+            "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
+            "constraints": {
+                "max_amount_per_purchase": 150,
+                "allowed_categories": ["travel.flights"],
+                "allowed_merchants": ["mch_vuelaya"],
+                "max_uses": 3,
+            },
+        }
+    )
     return "mnd_llm"
 
 
-def attempt(mandate_id: str, cents: int, description: str = "Flight BUE-COR", merchant: str = "mch_vuelaya", url=None) -> dict:
+def attempt(
+    mandate_id: str, cents: int, description: str = "Flight BUE-COR", merchant: str = "mch_vuelaya", url=None
+) -> dict:
     metadata = {"price_cents": cents, **({"url": url} if url else {})}
-    return {"attempt_id": f"att_{secrets.token_hex(4)}", "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
-            "purchase": {"merchant_id": merchant, "category": "travel.flights", "amount_cents": cents, "currency": "USD",
-                         "description": description, "metadata": metadata}}
+    return {
+        "attempt_id": f"att_{secrets.token_hex(4)}",
+        "mandate_id": mandate_id,
+        "presented_by_agent": "agt_saturday",
+        "purchase": {
+            "merchant_id": merchant,
+            "category": "travel.flights",
+            "amount_cents": cents,
+            "currency": "USD",
+            "description": description,
+            "metadata": metadata,
+        },
+    }
 
 
 def test_the_llm_cannot_approve_what_the_engine_did_not(client, mine):
@@ -232,7 +288,9 @@ def test_the_llm_cannot_approve_what_the_engine_did_not(client, mine):
 
 
 def test_firewall_escalate_escalates_on_the_react_line(client, mine):
-    set_llm_client(FakeLLM(answer={"verdict": "ESCALATE", "risks": ["odd"], "summary": "A person should check this."}))
+    set_llm_client(
+        FakeLLM(answer={"verdict": "ESCALATE", "risks": ["odd"], "summary": "A person should check this."})
+    )
     result = verify_as_service(client, attempt(mine, 12000)).json()
     assert result["verdict"] == "ESCALATE"
     assert live_state(mine)["uses_count"] == 0
@@ -245,8 +303,11 @@ def test_firewall_failure_does_not_approve_on_the_react_line(client, mine):
 
 # ── Identidad del comercio: la del dominio, no la que afirma el LLM ─────────
 
+
 def test_merchant_claimed_by_the_llm_different_from_the_domain_is_rejected(client, mine):
-    result = verify_as_service(client, attempt(mine, 12000, merchant="mch_vuelaya", url="https://evil.example/vuelaya")).json()
+    result = verify_as_service(
+        client, attempt(mine, 12000, merchant="mch_vuelaya", url="https://evil.example/vuelaya")
+    ).json()
     assert result["verdict"] == "REJECT"
     assert next(c for c in result["checks"] if c["rule"] == "merchant_identity")["pass"] is False
 
@@ -254,39 +315,78 @@ def test_merchant_claimed_by_the_llm_different_from_the_domain_is_rejected(clien
 def test_agent_uses_the_domain_merchant_not_the_claimed_name(client, mine, monkeypatch):
     """El LLM dice "VuelaYa" pero la oferta es de despegar.example: el agente presenta
     mch_despegar, que el mandato no autoriza → escala, nunca compra como VuelaYa."""
-    offers = [{"merchant": "VuelaYa", "price": 120, "currency": "USD", "details": "d", "url": "https://www.despegar.example/x"}]
+    offers = [
+        {
+            "merchant": "VuelaYa",
+            "price": 120,
+            "currency": "USD",
+            "details": "d",
+            "url": "https://www.despegar.example/x",
+        }
+    ]
     monkeypatch.setattr(merchant_search, "_call_web_search", lambda prompt: json.dumps(offers))
-    run = client.post("/agent/run", json={"mandate_id": mine},
-                      headers={"Authorization": f"Bearer {create_access_token(TEST_USER_EMAIL)}"}).json()
+    run = client.post(
+        "/agent/run",
+        json={"mandate_id": mine},
+        headers={"Authorization": f"Bearer {create_access_token(TEST_USER_EMAIL)}"},
+    ).json()
     assert run["selected_flight"]["merchant_id"] == "mch_despegar"
     assert run["verification"]["verdict"] == "ESCALATE"
     assert run["purchase_completed"] is False
 
 
 def test_offers_without_a_verifiable_url_are_dropped(client, mine, monkeypatch):
-    offers = [{"merchant": "VuelaYa", "price": 120, "currency": "USD", "details": "d", "url": "javascript:alert(1)"}]
+    offers = [
+        {"merchant": "VuelaYa", "price": 120, "currency": "USD", "details": "d", "url": "javascript:alert(1)"}
+    ]
     monkeypatch.setattr(merchant_search, "_call_web_search", lambda prompt: json.dumps(offers))
-    run = client.post("/agent/run", json={"mandate_id": mine},
-                      headers={"Authorization": f"Bearer {create_access_token(TEST_USER_EMAIL)}"}).json()
+    run = client.post(
+        "/agent/run",
+        json={"mandate_id": mine},
+        headers={"Authorization": f"Bearer {create_access_token(TEST_USER_EMAIL)}"},
+    ).json()
     assert run["flights_seen"] == [] and run["purchase_completed"] is False
 
 
-@pytest.mark.parametrize("url, expected", [
-    ("https://www.despegar.com.ar/x", "mch_despegar"), ("https://flights.kayak.com/a", "mch_kayak"),
-    ("https://vuelaya.example/1", "mch_vuelaya"), ("https://evil.example/vuelaya.com", "mch_evil"),
-    ("ftp://vuelaya.com", None), ("https://localhost/x", None), ("", None), (None, None),
-])
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("https://www.despegar.com.ar/x", "mch_despegar"),
+        ("https://flights.kayak.com/a", "mch_kayak"),
+        ("https://vuelaya.example/1", "mch_vuelaya"),
+        ("https://evil.example/vuelaya.com", "mch_evil"),
+        ("ftp://vuelaya.com", None),
+        ("https://localhost/x", None),
+        ("", None),
+        (None, None),
+    ],
+)
 def test_merchant_identity_from_url(url, expected):
     assert merchant_id_from_url(url) == expected
 
 
 # ── Búsqueda web, por el cliente único ───────────────────────────────
 
+
 def test_web_search_goes_through_the_single_client_and_fails_closed(monkeypatch):
     fields = {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"}
-    fake = FakeLLM(search_text=json.dumps([{"merchant": "VuelaYa", "price": 120, "currency": "USD", "details": "d", "url": "https://vuelaya.example/1"}]))
+    fake = FakeLLM(
+        search_text=json.dumps(
+            [
+                {
+                    "merchant": "VuelaYa",
+                    "price": 120,
+                    "currency": "USD",
+                    "details": "d",
+                    "url": "https://vuelaya.example/1",
+                }
+            ]
+        )
+    )
     set_llm_client(fake)
-    assert [offer["price_cents"] for offer in merchant_search.search_merchant_offers("flights", fields)] == [12000]
+    assert [offer["price_cents"] for offer in merchant_search.search_merchant_offers("flights", fields)] == [
+        12000
+    ]
     assert fake.calls and fake.calls[0][0] == "web_search"
 
     set_llm_client(FakeLLM(error=LLMError("timeout", "slow")))

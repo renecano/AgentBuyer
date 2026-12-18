@@ -16,7 +16,6 @@ from api.security import Principal, assert_can_access_mandate, require_principal
 from core.agent_loop import SCENARIOS, ScenarioNotApplicable, SignedSearchFieldsMismatch, run_agent
 from core.quotas import PerSubjectQuota, QuotaExceeded
 
-
 router = APIRouter()
 
 # Instancia del proceso; los tests la sustituyen por otra con reloj controlado.
@@ -31,16 +30,24 @@ def run_buyer_agent(request: dict[str, Any], principal: Principal = Depends(requ
     Retry-After). Un no-dueño o un cuerpo inválido no gastan cuota de nadie."""
     mandate_id = request.get("mandate_id")
     if not isinstance(mandate_id, str) or not mandate_id.strip():
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="mandate_id is required and must be a non-empty text.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="mandate_id is required and must be a non-empty text.",
+        )
     # Opcional: con search_fields el agente descubre ofertas reales en la web
     # ({origin, destination, departure_date, ...}); sin él usa los del mandato. En un
     # mandato firmado por el titular solo puede usar los firmados (3.3).
     search_fields = request.get("search_fields")
     if search_fields is not None and not isinstance(search_fields, dict):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="search_fields must be an object.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="search_fields must be an object."
+        )
     scenario = request.get("scenario")
     if scenario is not None and scenario not in SCENARIOS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"scenario must be one of: {', '.join(SCENARIOS)}.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"scenario must be one of: {', '.join(SCENARIOS)}.",
+        )
     assert_can_access_mandate(principal, mandate_id)
 
     if scenario is not None:
@@ -50,7 +57,9 @@ def run_buyer_agent(request: dict[str, Any], principal: Principal = Depends(requ
         except ScenarioNotApplicable as error:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from None
         except SignedSearchFieldsMismatch as error:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from None
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+            ) from None
 
     try:
         agent_run_quota.consume(principal.subject)

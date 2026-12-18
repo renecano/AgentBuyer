@@ -5,6 +5,7 @@ No envía correos ni conoce HTTP: api/auth.py orquesta el envío y las respuesta
 El código nunca se guarda en claro (solo un HMAC con una clave aleatoria del
 proceso) y ningún mensaje de esta capa lo incluye.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -14,19 +15,19 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable
 
 CODE_DIGITS = 6
 
 
 class OtpCheck(str, Enum):
     VALID = "valid"
-    INVALID = "invalid"      # código incorrecto, quedan intentos
+    INVALID = "invalid"  # código incorrecto, quedan intentos
     EXPIRED = "expired"
-    LOCKED = "locked"        # se agotaron los intentos: el código quedó invalidado
-    NO_CODE = "no_code"      # no hay código pendiente para ese email
+    LOCKED = "locked"  # se agotaron los intentos: el código quedó invalidado
+    NO_CODE = "no_code"  # no hay código pendiente para ese email
 
 
 class OtpRateLimited(Exception):
@@ -79,7 +80,7 @@ class EmailOtpService:
         self._lock = threading.Lock()
 
     @classmethod
-    def from_env(cls) -> "EmailOtpService":
+    def from_env(cls) -> EmailOtpService:
         return cls(
             ttl_seconds=env_positive_int("AUTH_OTP_TTL_SECONDS", 600),
             max_attempts=env_positive_int("AUTH_OTP_MAX_ATTEMPTS", 5),
@@ -89,7 +90,7 @@ class EmailOtpService:
         )
 
     def _digest(self, email: str, code: str) -> bytes:
-        return hmac.new(self._key, f"{email}:{code}".encode("utf-8"), hashlib.sha256).digest()
+        return hmac.new(self._key, f"{email}:{code}".encode(), hashlib.sha256).digest()
 
     def issue(self, email: str) -> str:
         """Emite un código nuevo para `email` (reemplaza al anterior y reinicia los
@@ -97,7 +98,9 @@ class EmailOtpService:
         ventana; el pedido cuenta para el límite aunque luego falle el envío."""
         with self._lock:
             now = self._clock()
-            history = [sent_at for sent_at in self._sends.get(email, []) if now - sent_at < self.send_window_seconds]
+            history = [
+                sent_at for sent_at in self._sends.get(email, []) if now - sent_at < self.send_window_seconds
+            ]
             if history and now - history[-1] < self.resend_cooldown_seconds:
                 raise OtpRateLimited(math.ceil(self.resend_cooldown_seconds - (now - history[-1])))
             if len(history) >= self.max_sends_per_window:
@@ -105,8 +108,10 @@ class EmailOtpService:
 
             history.append(now)
             self._sends[email] = history
-            code = f"{secrets.randbelow(10 ** CODE_DIGITS):0{CODE_DIGITS}d}"
-            self._codes[email] = _PendingCode(digest=self._digest(email, code), expires_at=now + self.ttl_seconds)
+            code = f"{secrets.randbelow(10**CODE_DIGITS):0{CODE_DIGITS}d}"
+            self._codes[email] = _PendingCode(
+                digest=self._digest(email, code), expires_at=now + self.ttl_seconds
+            )
             return code
 
     def seconds_until_next_issue(self, email: str) -> int:
@@ -114,7 +119,9 @@ class EmailOtpService:
         Misma regla que issue(): cooldown entre envíos y máximo por ventana."""
         with self._lock:
             now = self._clock()
-            history = [sent_at for sent_at in self._sends.get(email, []) if now - sent_at < self.send_window_seconds]
+            history = [
+                sent_at for sent_at in self._sends.get(email, []) if now - sent_at < self.send_window_seconds
+            ]
             waits = [0.0]
             if history:
                 waits.append(self.resend_cooldown_seconds - (now - history[-1]))

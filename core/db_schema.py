@@ -6,7 +6,19 @@ Montos en centavos (INTEGER). Fechas: texto ISO 8601 UTC, el mismo formato que s
 firma y se encadena (nada se re-serializa distinto). Los documentos firmados se
 guardan como el JSON exacto que se verificó.
 """
-from sqlalchemy import CheckConstraint, Column, Float, ForeignKey, Index, Integer, MetaData, PrimaryKeyConstraint, Table, Text
+
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    PrimaryKeyConstraint,
+    Table,
+    Text,
+)
 
 metadata = MetaData()
 
@@ -22,7 +34,9 @@ owner_keys = Table(
     Column("created_at", Text, nullable=False),
     Column("revoked_at", Text, nullable=True),
     CheckConstraint("alg = 'ed25519'", name="ck_owner_keys_alg"),
-    CheckConstraint("owner_email = lower(trim(owner_email)) AND owner_email <> ''", name="ck_owner_keys_owner_normalized"),
+    CheckConstraint(
+        "owner_email = lower(trim(owner_email)) AND owner_email <> ''", name="ck_owner_keys_owner_normalized"
+    ),
     CheckConstraint("length(public_key) = 64", name="ck_owner_keys_public_key_length"),
 )
 Index("ix_owner_keys_owner_revoked", owner_keys.c.owner_email, owner_keys.c.revoked_at)
@@ -32,7 +46,7 @@ mandates = Table(
     metadata,
     Column("mandate_id", Text, primary_key=True),
     Column("owner_email", Text, nullable=True),  # None = sin dueño conocido (legado)
-    Column("document", Text, nullable=False),    # JSON exacto de lo guardado/verificado
+    Column("document", Text, nullable=False),  # JSON exacto de lo guardado/verificado
     Column("status", Text, nullable=False),
     Column("uses_count", Integer, nullable=False),
     Column("amount_spent_cents", Integer, nullable=False),
@@ -40,7 +54,9 @@ mandates = Table(
     Column("created_at", Text, nullable=False),
     CheckConstraint("status IN ('active', 'paused', 'revoked', 'expired')", name="ck_mandates_status"),
     CheckConstraint("uses_count >= 0 AND amount_spent_cents >= 0", name="ck_mandates_counters"),
-    CheckConstraint("owner_email IS NULL OR owner_email = lower(trim(owner_email))", name="ck_mandates_owner_normalized"),
+    CheckConstraint(
+        "owner_email IS NULL OR owner_email = lower(trim(owner_email))", name="ck_mandates_owner_normalized"
+    ),
 )
 Index("ix_mandates_owner_email", mandates.c.owner_email)
 
@@ -156,4 +172,9 @@ quota_usage = Table(
     Column("subject", Text, nullable=False),
     Column("used_at", Float, nullable=False),  # epoch en segundos; es un contador, no evidencia
 )
-Index("ix_quota_usage_bucket_subject_used_at", quota_usage.c.bucket, quota_usage.c.subject, quota_usage.c.used_at)
+Index(
+    "ix_quota_usage_bucket_subject_used_at",
+    quota_usage.c.bucket,
+    quota_usage.c.subject,
+    quota_usage.c.used_at,
+)

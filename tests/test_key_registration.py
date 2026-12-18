@@ -4,6 +4,7 @@ POST /keys exige {public_key, challenge_id, signature}: la firma Ed25519, hecha 
 la privada de ESA pubkey, sobre registration_message(challenge, owner del token,
 pubkey). El challenge exige un OTP fresco (2.3). Todo por HTTP, con tokens reales y
 la verificación de producción; el helper key_registrar (conftest) hace el flujo."""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,11 +33,14 @@ def client():
 
 def post_key(registrar: KeyRegistrar, headers, public_key: str, challenge_id: str, signature: str):
     return registrar.client.post(
-        "/keys", json={"public_key": public_key, "challenge_id": challenge_id, "signature": signature}, headers=headers,
+        "/keys",
+        json={"public_key": public_key, "challenge_id": challenge_id, "signature": signature},
+        headers=headers,
     )
 
 
 # ── Camino feliz ────────────────────────────────────────────────────────────
+
 
 def test_valid_proof_registers_the_key(key_registrar):
     response, _, key = key_registrar.register(TEST_USER_EMAIL)
@@ -57,13 +61,17 @@ def test_blind_registration_of_the_step_1_kind_is_no_longer_possible(client, aut
 
 # ── Challenge ───────────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("missing", ["challenge_id", "signature"])
 def test_missing_proof_fields_are_rejected(key_registrar, auth_headers, missing):
     private_key = key_registrar.new_private_key()
     key = key_registrar.public_hex(private_key)
     challenge = key_registrar.challenge(auth_headers)
-    body = {"public_key": key, "challenge_id": challenge["challenge_id"],
-            "signature": key_registrar.sign(private_key, challenge, TEST_USER_EMAIL, key)}
+    body = {
+        "public_key": key,
+        "challenge_id": challenge["challenge_id"],
+        "signature": key_registrar.sign(private_key, challenge, TEST_USER_EMAIL, key),
+    }
     del body[missing]
 
     assert key_registrar.client.post("/keys", json=body, headers=auth_headers).status_code == 422
@@ -75,8 +83,13 @@ def test_unknown_challenge_is_rejected(key_registrar, auth_headers):
     key = key_registrar.public_hex(private_key)
     fake = {"challenge_id": "chl_" + "0" * 32, "nonce": "00" * 32}
 
-    response = post_key(key_registrar, auth_headers, key, fake["challenge_id"],
-                        key_registrar.sign(private_key, fake, TEST_USER_EMAIL, key))
+    response = post_key(
+        key_registrar,
+        auth_headers,
+        key,
+        fake["challenge_id"],
+        key_registrar.sign(private_key, fake, TEST_USER_EMAIL, key),
+    )
 
     assert response.status_code == 403
     assert get_active_keys(TEST_USER_EMAIL) == []
@@ -90,15 +103,25 @@ def test_challenge_of_another_account_is_rejected_and_not_burned(key_registrar):
     attacker_key = key_registrar.new_private_key()
     attacker_pub = key_registrar.public_hex(attacker_key)
 
-    stolen = post_key(key_registrar, headers_b, attacker_pub, challenge_a["challenge_id"],
-                      key_registrar.sign(attacker_key, challenge_a, ATTACKER, attacker_pub))
+    stolen = post_key(
+        key_registrar,
+        headers_b,
+        attacker_pub,
+        challenge_a["challenge_id"],
+        key_registrar.sign(attacker_key, challenge_a, ATTACKER, attacker_pub),
+    )
     assert stolen.status_code == 403
     assert "Unknown challenge" in stolen.json()["detail"]  # no revela que existe
 
     victim_key = key_registrar.new_private_key()
     victim_pub = key_registrar.public_hex(victim_key)
-    own = post_key(key_registrar, headers_a, victim_pub, challenge_a["challenge_id"],
-                   key_registrar.sign(victim_key, challenge_a, VICTIM, victim_pub))
+    own = post_key(
+        key_registrar,
+        headers_a,
+        victim_pub,
+        challenge_a["challenge_id"],
+        key_registrar.sign(victim_key, challenge_a, VICTIM, victim_pub),
+    )
     assert own.status_code == 201
     assert get_active_keys(ATTACKER) == [] and get_active_keys(VICTIM) == [victim_pub]
 
@@ -109,8 +132,13 @@ def test_expired_challenge_is_rejected(key_registrar, auth_headers):
     challenge = key_registrar.challenge(auth_headers)
     key_registrar.challenge_clock.advance(key_registrar.challenge_service.ttl_seconds)
 
-    response = post_key(key_registrar, auth_headers, key, challenge["challenge_id"],
-                        key_registrar.sign(private_key, challenge, TEST_USER_EMAIL, key))
+    response = post_key(
+        key_registrar,
+        auth_headers,
+        key,
+        challenge["challenge_id"],
+        key_registrar.sign(private_key, challenge, TEST_USER_EMAIL, key),
+    )
 
     assert response.status_code == 403
     assert "expired" in response.json()["detail"]
@@ -145,6 +173,7 @@ def test_a_failed_signature_burns_the_challenge(key_registrar, auth_headers):
 
 # ── Firma ───────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize(
     "signature",
     ["ab" * 64, "00" * 64, "zz" * 64, "ab" * 10, ""],
@@ -165,8 +194,13 @@ def test_signature_made_with_another_private_key_is_rejected(key_registrar, auth
     other_private = key_registrar.new_private_key()
     challenge = key_registrar.challenge(auth_headers)
 
-    response = post_key(key_registrar, auth_headers, key, challenge["challenge_id"],
-                        key_registrar.sign(other_private, challenge, TEST_USER_EMAIL, key))
+    response = post_key(
+        key_registrar,
+        auth_headers,
+        key,
+        challenge["challenge_id"],
+        key_registrar.sign(other_private, challenge, TEST_USER_EMAIL, key),
+    )
 
     assert response.status_code == 403
     assert get_active_keys(TEST_USER_EMAIL) == []
@@ -180,12 +214,20 @@ def test_the_signed_public_key_must_be_the_registered_one(key_registrar, auth_he
 
     challenge = key_registrar.challenge(auth_headers)
     signed_for_a = key_registrar.sign(private_a, challenge, TEST_USER_EMAIL, pub_a)
-    assert post_key(key_registrar, auth_headers, pub_b, challenge["challenge_id"], signed_for_a).status_code == 403
+    assert (
+        post_key(key_registrar, auth_headers, pub_b, challenge["challenge_id"], signed_for_a).status_code
+        == 403
+    )
 
     # Y al revés: un mensaje que nombra a B, firmado con la privada de A.
     challenge = key_registrar.challenge(auth_headers)
     names_b_signed_by_a = key_registrar.sign(private_a, challenge, TEST_USER_EMAIL, pub_b)
-    assert post_key(key_registrar, auth_headers, pub_b, challenge["challenge_id"], names_b_signed_by_a).status_code == 403
+    assert (
+        post_key(
+            key_registrar, auth_headers, pub_b, challenge["challenge_id"], names_b_signed_by_a
+        ).status_code
+        == 403
+    )
 
     assert get_active_keys(TEST_USER_EMAIL) == []
 
@@ -196,8 +238,13 @@ def test_signature_for_another_owner_is_rejected(key_registrar, auth_headers):
     key = key_registrar.public_hex(private_key)
     challenge = key_registrar.challenge(auth_headers)
 
-    response = post_key(key_registrar, auth_headers, key, challenge["challenge_id"],
-                        key_registrar.sign(private_key, challenge, "someone.else@example.com", key))
+    response = post_key(
+        key_registrar,
+        auth_headers,
+        key,
+        challenge["challenge_id"],
+        key_registrar.sign(private_key, challenge, "someone.else@example.com", key),
+    )
 
     assert response.status_code == 403
 
@@ -210,15 +257,25 @@ def test_a_signature_over_a_different_purpose_is_rejected(key_registrar, auth_he
     private_key = key_registrar.new_private_key()
     key = key_registrar.public_hex(private_key)
     challenge = key_registrar.challenge(auth_headers)
-    foreign = canonicalize({"purpose": "agentbuyer:mandate:v1", "challenge_id": challenge["challenge_id"],
-                            "nonce": challenge["nonce"], "owner": TEST_USER_EMAIL, "public_key": key})
+    foreign = canonicalize(
+        {
+            "purpose": "agentbuyer:mandate:v1",
+            "challenge_id": challenge["challenge_id"],
+            "nonce": challenge["nonce"],
+            "owner": TEST_USER_EMAIL,
+            "public_key": key,
+        }
+    )
 
-    response = post_key(key_registrar, auth_headers, key, challenge["challenge_id"], private_key.sign(foreign).hex())
+    response = post_key(
+        key_registrar, auth_headers, key, challenge["challenge_id"], private_key.sign(foreign).hex()
+    )
 
     assert response.status_code == 403
 
 
 # ── SQUATTING CERRADO ───────────────────────────────────────────────────────
+
 
 def test_squatting_is_closed_without_the_private_key(key_registrar):
     """EL objetivo del sub-paso. La víctima tiene una llave (su privada no sale de su
@@ -234,15 +291,18 @@ def test_squatting_is_closed_without_the_private_key(key_registrar):
 
     attempts = {
         "firma al azar": lambda ch: "ab" * 64,
-        "firma con SU llave de un mensaje que nombra la pubkey de la víctima":
-            lambda ch: key_registrar.sign(attacker_private, ch, ATTACKER, victim_pub),
-        "firma de la víctima capturada para otro challenge":
-            lambda ch: key_registrar.sign(victim_private, {"challenge_id": "chl_" + "9" * 32, "nonce": "11" * 32},
-                                          ATTACKER, victim_pub),
+        "firma con SU llave de un mensaje que nombra la pubkey de la víctima": lambda ch: key_registrar.sign(
+            attacker_private, ch, ATTACKER, victim_pub
+        ),
+        "firma de la víctima capturada para otro challenge": lambda ch: key_registrar.sign(
+            victim_private, {"challenge_id": "chl_" + "9" * 32, "nonce": "11" * 32}, ATTACKER, victim_pub
+        ),
     }
     for label, forge in attempts.items():
         challenge = key_registrar.challenge(attacker_headers)
-        response = post_key(key_registrar, attacker_headers, victim_pub, challenge["challenge_id"], forge(challenge))
+        response = post_key(
+            key_registrar, attacker_headers, victim_pub, challenge["challenge_id"], forge(challenge)
+        )
         assert response.status_code == 403, label
 
     # Tampoco con una llave PROPIA ya registrada: poseer ALGUNA llave de la cuenta no
@@ -251,9 +311,19 @@ def test_squatting_is_closed_without_the_private_key(key_registrar):
     registered, attacker_registered_private, _ = key_registrar.register(ATTACKER, attacker_private)
     assert registered.status_code == 201
     challenge = key_registrar.challenge(attacker_headers)
-    signed_with_own_registered_key = key_registrar.sign(attacker_registered_private, challenge, ATTACKER, victim_pub)
-    assert post_key(key_registrar, attacker_headers, victim_pub, challenge["challenge_id"],
-                    signed_with_own_registered_key).status_code == 403
+    signed_with_own_registered_key = key_registrar.sign(
+        attacker_registered_private, challenge, ATTACKER, victim_pub
+    )
+    assert (
+        post_key(
+            key_registrar,
+            attacker_headers,
+            victim_pub,
+            challenge["challenge_id"],
+            signed_with_own_registered_key,
+        ).status_code
+        == 403
+    )
 
     assert not is_key_active(ATTACKER, victim_pub)
     # Nadie quedó como dueño de la pubkey de la víctima (ni activa ni revocada).
@@ -268,12 +338,13 @@ def test_squatting_is_closed_without_the_private_key(key_registrar):
 
 # ── DELETE /keys/{key_id} ───────────────────────────────────────────────────
 
+
 def test_delete_without_token_is_401(client):
     assert client.delete("/keys/key_x").status_code == 401
 
 
 def test_owner_revokes_own_key(key_registrar, auth_headers):
-    response, _, key = key_registrar.register(TEST_USER_EMAIL)
+    response, _, _key = key_registrar.register(TEST_USER_EMAIL)
     key_id = response.json()["key_id"]
 
     deleted = key_registrar.client.delete(f"/keys/{key_id}", headers=auth_headers)
@@ -305,8 +376,10 @@ def test_revoking_a_nonexistent_or_already_revoked_key_is_404(key_registrar, aut
 def test_revoking_frees_a_slot_under_the_cap(key_registrar, auth_headers):
     """El caso del spike: quien borra los datos del navegador genera otra llave; sin
     revocar las huérfanas, llegaría al tope y no podría registrar la nueva."""
-    orphan_ids = [register_key(TEST_USER_EMAIL, key_registrar.public_hex(key_registrar.new_private_key()))
-                  for _ in range(MAX_ACTIVE_KEYS_PER_OWNER)]
+    orphan_ids = [
+        register_key(TEST_USER_EMAIL, key_registrar.public_hex(key_registrar.new_private_key()))
+        for _ in range(MAX_ACTIVE_KEYS_PER_OWNER)
+    ]
 
     at_cap, private_key, key = key_registrar.register(TEST_USER_EMAIL)
     assert at_cap.status_code == 409  # la prueba valía, pero no hay cupo

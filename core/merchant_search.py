@@ -16,6 +16,7 @@ JSON malformado, categoría desconocida) devuelve [] y deja el detalle en el log
 
 Requiere OPENAI_API_KEY (variable de entorno; .env se carga con python-dotenv). Modelo: core/llm.py.
 """
+
 from __future__ import annotations
 
 import json
@@ -103,9 +104,7 @@ def _validate_fields(category: str, fields: dict) -> str | None:
 
 def _build_prompt(category: str, fields: dict, max_results: int) -> str:
     spec = CATEGORY_SPECS[category]
-    optional_bits = ", ".join(
-        f"{name}={fields[name]}" for name in spec["optional"] if fields.get(name)
-    )
+    optional_bits = ", ".join(f"{name}={fields[name]}" for name in spec["optional"] if fields.get(name))
     extra = f" Additional preferences: {optional_bits}." if optional_bits else ""
 
     if category == "flights":
@@ -133,9 +132,7 @@ def _build_prompt(category: str, fields: dict, max_results: int) -> str:
             "currently listed price. Return exactly 1 result."
         )
     elif category == "tickets":
-        what = " ".join(
-            str(fields[k]) for k in ("artist", "event_date", "city") if fields.get(k)
-        )
+        what = " ".join(str(fields[k]) for k in ("artist", "event_date", "city") if fields.get(k))
         base = (
             f"Search for event tickets: {what} on {', '.join(spec['merchants'])}. "
             f"Return the {max_results} cheapest currently purchasable results."

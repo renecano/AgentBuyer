@@ -1,7 +1,7 @@
 {#- Versión en texto plano del recibo (7.1). -#}
 Purchase authorized
 
-{% if holder_name %}{{ holder_name }}, Saturday{% else %}Saturday{% endif %} authorized this purchase under a permission you signed on your device.
+{% if approved_by_person %}{% if holder_name %}{{ holder_name }}, you{% else %}You{% endif %} approved this purchase when Saturday asked for your review: it was outside the limits of the permission you signed on your device.{% else %}{% if holder_name %}{{ holder_name }}, Saturday{% else %}Saturday{% endif %} authorized this purchase under a permission you signed on your device.{% endif %}
 
 Item:             {{ description }}
 Amount:           {{ amount }} {{ currency }}
@@ -15,5 +15,5 @@ Purchase attempt: {{ attempt_id }}
 AgentBuyer does not move money yet: this email records the authorization, not a payment.
 No booking was made with the merchant on your behalf.
 
-Before approving, AgentBuyer checked your signature, the permission's limits and the purchase attempt.
+{% if approved_by_person %}Before asking you, AgentBuyer checked your signature and the purchase attempt; you approved what the permission's limits did not cover.{% else %}Before approving, AgentBuyer checked your signature, the permission's limits and the purchase attempt.{% endif %}
 The decision is in your audit history with the IDs above. If you didn't expect this purchase, revoke the permission from your account.

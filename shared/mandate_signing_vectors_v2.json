@@ -1,0 +1,649 @@
+{
+  "description": "Contrato del mensaje firmado del mandato v2 (agentbuyer:mandate:v2, paso 8.3, P-18). Igual que shared/mandate_signing_vectors.json (v1), más constraints.monthly_budget: un monto OPCIONAL (número o texto decimal, como max_amount_per_purchase) que se firma como monthly_budget_cents, entero > 0 en la moneda del mandato; el engine lo aplica por mes calendario UTC. Las entradas llevan `purpose`; sin él, la spec es v1. D-17 sigue en ambas versiones: una clave desconocida se rechaza. mandate/mandate_message.py y frontend/src/lib/mandateMessage.ts leen este archivo; las firmas usan la llave del RFC 8032 §7.1 TEST 1. `invalid`: ambos lados rechazan con MandateMessageError en `error_field`.",
+  "purpose": "agentbuyer:mandate:v2",
+  "v1_purpose": "agentbuyer:mandate:v1",
+  "rfc8032_test1": {
+    "secret_key_hex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  },
+  "vectors": [
+    {
+      "name": "presupuesto_entero",
+      "tests": "El wizard con presupuesto mensual de 500 (número entero) → 50000 centavos.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": 500
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "expected_message": "{\"agent_id\":\"agt_saturday\",\"constraints\":{\"allowed_categories\":[\"travel.flights\"],\"allowed_merchants\":[\"mch_vuelaya\"],\"conditions\":[{\"type\":\"price_below\",\"value_cents\":14000}],\"currency\":\"USD\",\"max_amount_per_purchase_cents\":15000,\"max_uses\":3,\"monthly_budget_cents\":50000,\"off_session_consent\":true},\"created_at\":\"2026-11-16T10:00:00Z\",\"expires_at\":\"2026-11-30T23:59:59Z\",\"key_id\":\"key_00112233445566778899aabbccddeeff\",\"mandate_id\":\"mnd_marta_mbx3k2\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"owner\":\"marta@example.com\",\"public_key\":\"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\",\"purpose\":\"agentbuyer:mandate:v2\",\"search_fields\":{\"departure_date\":\"2026-12-05\",\"destination\":\"COR\",\"origin\":\"MEX\"}}",
+      "expected_message_utf8_hex": "7b226167656e745f6964223a226167745f7361747572646179222c22636f6e73747261696e7473223a7b22616c6c6f7765645f63617465676f72696573223a5b2274726176656c2e666c6967687473225d2c22616c6c6f7765645f6d65726368616e7473223a5b226d63685f7675656c617961225d2c22636f6e646974696f6e73223a5b7b2274797065223a2270726963655f62656c6f77222c2276616c75655f63656e7473223a31343030307d5d2c2263757272656e6379223a22555344222c226d61785f616d6f756e745f7065725f70757263686173655f63656e7473223a31353030302c226d61785f75736573223a332c226d6f6e74686c795f6275646765745f63656e7473223a35303030302c226f66665f73657373696f6e5f636f6e73656e74223a747275657d2c22637265617465645f6174223a22323032362d31312d31365431303a30303a30305a222c22657870697265735f6174223a22323032362d31312d33305432333a35393a35395a222c226b65795f6964223a226b65795f3030313132323333343435353636373738383939616162626363646465656666222c226d616e646174655f6964223a226d6e645f6d617274615f6d6278336b32222c226e6f6e6365223a223030313132323333343435353636373738383939616162626363646465656666222c226f776e6572223a226d61727461406578616d706c652e636f6d222c227075626c69635f6b6579223a2264373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161222c22707572706f7365223a226167656e7462757965723a6d616e646174653a7632222c227365617263685f6669656c6473223a7b226465706172747572655f64617465223a22323032362d31322d3035222c2264657374696e6174696f6e223a22434f52222c226f726967696e223a224d4558227d7d",
+      "expected_signature_hex": "0bb2d0f97fb10ee42e0d5fb49ba44e2aea0952360bf5509322b178a1855503ab2a907fb1ade0eb381e1326c92d45c4b4cfb347b73b591639d138cdd3d4736708"
+    },
+    {
+      "name": "presupuesto_texto_decimal",
+      "tests": "Presupuesto como texto decimal exacto: \"1200.50\" → 120050.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": "150.10",
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": "1200.50"
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "expected_message": "{\"agent_id\":\"agt_saturday\",\"constraints\":{\"allowed_categories\":[\"travel.flights\"],\"allowed_merchants\":[\"mch_vuelaya\"],\"conditions\":[{\"type\":\"price_below\",\"value_cents\":14000}],\"currency\":\"USD\",\"max_amount_per_purchase_cents\":15010,\"max_uses\":3,\"monthly_budget_cents\":120050,\"off_session_consent\":true},\"created_at\":\"2026-11-16T10:00:00Z\",\"expires_at\":\"2026-11-30T23:59:59Z\",\"key_id\":\"key_00112233445566778899aabbccddeeff\",\"mandate_id\":\"mnd_marta_mbx3k2\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"owner\":\"marta@example.com\",\"public_key\":\"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\",\"purpose\":\"agentbuyer:mandate:v2\",\"search_fields\":{\"departure_date\":\"2026-12-05\",\"destination\":\"COR\",\"origin\":\"MEX\"}}",
+      "expected_message_utf8_hex": "7b226167656e745f6964223a226167745f7361747572646179222c22636f6e73747261696e7473223a7b22616c6c6f7765645f63617465676f72696573223a5b2274726176656c2e666c6967687473225d2c22616c6c6f7765645f6d65726368616e7473223a5b226d63685f7675656c617961225d2c22636f6e646974696f6e73223a5b7b2274797065223a2270726963655f62656c6f77222c2276616c75655f63656e7473223a31343030307d5d2c2263757272656e6379223a22555344222c226d61785f616d6f756e745f7065725f70757263686173655f63656e7473223a31353031302c226d61785f75736573223a332c226d6f6e74686c795f6275646765745f63656e7473223a3132303035302c226f66665f73657373696f6e5f636f6e73656e74223a747275657d2c22637265617465645f6174223a22323032362d31312d31365431303a30303a30305a222c22657870697265735f6174223a22323032362d31312d33305432333a35393a35395a222c226b65795f6964223a226b65795f3030313132323333343435353636373738383939616162626363646465656666222c226d616e646174655f6964223a226d6e645f6d617274615f6d6278336b32222c226e6f6e6365223a223030313132323333343435353636373738383939616162626363646465656666222c226f776e6572223a226d61727461406578616d706c652e636f6d222c227075626c69635f6b6579223a2264373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161222c22707572706f7365223a226167656e7462757965723a6d616e646174653a7632222c227365617263685f6669656c6473223a7b226465706172747572655f64617465223a22323032362d31322d3035222c2264657374696e6174696f6e223a22434f52222c226f726967696e223a224d4558227d7d",
+      "expected_signature_hex": "2c2e186f736fa04a9e1a17a775c25cc0a69f637d019fac064b23edea309fcb903a07e2ad054c37ad5206180ba03f61d98445974b3549bdfbc56cc99ecc97a108"
+    },
+    {
+      "name": "presupuesto_con_decimales_numero",
+      "tests": "Presupuesto como número con decimales (99.99): su valor decimal exacto, sin flotantes.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": 99.99
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "expected_message": "{\"agent_id\":\"agt_saturday\",\"constraints\":{\"allowed_categories\":[\"travel.flights\"],\"allowed_merchants\":[\"mch_vuelaya\"],\"conditions\":[{\"type\":\"price_below\",\"value_cents\":14000}],\"currency\":\"USD\",\"max_amount_per_purchase_cents\":15000,\"max_uses\":3,\"monthly_budget_cents\":9999,\"off_session_consent\":true},\"created_at\":\"2026-11-16T10:00:00Z\",\"expires_at\":\"2026-11-30T23:59:59Z\",\"key_id\":\"key_00112233445566778899aabbccddeeff\",\"mandate_id\":\"mnd_marta_mbx3k2\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"owner\":\"marta@example.com\",\"public_key\":\"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\",\"purpose\":\"agentbuyer:mandate:v2\",\"search_fields\":{\"departure_date\":\"2026-12-05\",\"destination\":\"COR\",\"origin\":\"MEX\"}}",
+      "expected_message_utf8_hex": "7b226167656e745f6964223a226167745f7361747572646179222c22636f6e73747261696e7473223a7b22616c6c6f7765645f63617465676f72696573223a5b2274726176656c2e666c6967687473225d2c22616c6c6f7765645f6d65726368616e7473223a5b226d63685f7675656c617961225d2c22636f6e646974696f6e73223a5b7b2274797065223a2270726963655f62656c6f77222c2276616c75655f63656e7473223a31343030307d5d2c2263757272656e6379223a22555344222c226d61785f616d6f756e745f7065725f70757263686173655f63656e7473223a31353030302c226d61785f75736573223a332c226d6f6e74686c795f6275646765745f63656e7473223a393939392c226f66665f73657373696f6e5f636f6e73656e74223a747275657d2c22637265617465645f6174223a22323032362d31312d31365431303a30303a30305a222c22657870697265735f6174223a22323032362d31312d33305432333a35393a35395a222c226b65795f6964223a226b65795f3030313132323333343435353636373738383939616162626363646465656666222c226d616e646174655f6964223a226d6e645f6d617274615f6d6278336b32222c226e6f6e6365223a223030313132323333343435353636373738383939616162626363646465656666222c226f776e6572223a226d61727461406578616d706c652e636f6d222c227075626c69635f6b6579223a2264373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161222c22707572706f7365223a226167656e7462757965723a6d616e646174653a7632222c227365617263685f6669656c6473223a7b226465706172747572655f64617465223a22323032362d31322d3035222c2264657374696e6174696f6e223a22434f52222c226f726967696e223a224d4558227d7d",
+      "expected_signature_hex": "8cc41579529f871b07bbd065170e8a8b57289282f0f04b8eb8b09423f2aafc872758247c5319499b12c52fcb693184f1489c717c287f022cd3a5a67e7ae16c01"
+    },
+    {
+      "name": "v2_sin_presupuesto",
+      "tests": "v2 sin presupuesto: la clave no aparece y el mensaje difiere de v1 SOLO en el purpose.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "expected_message": "{\"agent_id\":\"agt_saturday\",\"constraints\":{\"allowed_categories\":[\"travel.flights\"],\"allowed_merchants\":[\"mch_vuelaya\"],\"conditions\":[{\"type\":\"price_below\",\"value_cents\":14000}],\"currency\":\"USD\",\"max_amount_per_purchase_cents\":15000,\"max_uses\":3,\"off_session_consent\":true},\"created_at\":\"2026-11-16T10:00:00Z\",\"expires_at\":\"2026-11-30T23:59:59Z\",\"key_id\":\"key_00112233445566778899aabbccddeeff\",\"mandate_id\":\"mnd_marta_mbx3k2\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"owner\":\"marta@example.com\",\"public_key\":\"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\",\"purpose\":\"agentbuyer:mandate:v2\",\"search_fields\":{\"departure_date\":\"2026-12-05\",\"destination\":\"COR\",\"origin\":\"MEX\"}}",
+      "expected_message_utf8_hex": "7b226167656e745f6964223a226167745f7361747572646179222c22636f6e73747261696e7473223a7b22616c6c6f7765645f63617465676f72696573223a5b2274726176656c2e666c6967687473225d2c22616c6c6f7765645f6d65726368616e7473223a5b226d63685f7675656c617961225d2c22636f6e646974696f6e73223a5b7b2274797065223a2270726963655f62656c6f77222c2276616c75655f63656e7473223a31343030307d5d2c2263757272656e6379223a22555344222c226d61785f616d6f756e745f7065725f70757263686173655f63656e7473223a31353030302c226d61785f75736573223a332c226f66665f73657373696f6e5f636f6e73656e74223a747275657d2c22637265617465645f6174223a22323032362d31312d31365431303a30303a30305a222c22657870697265735f6174223a22323032362d31312d33305432333a35393a35395a222c226b65795f6964223a226b65795f3030313132323333343435353636373738383939616162626363646465656666222c226d616e646174655f6964223a226d6e645f6d617274615f6d6278336b32222c226e6f6e6365223a223030313132323333343435353636373738383939616162626363646465656666222c226f776e6572223a226d61727461406578616d706c652e636f6d222c227075626c69635f6b6579223a2264373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161222c22707572706f7365223a226167656e7462757965723a6d616e646174653a7632222c227365617263685f6669656c6473223a7b226465706172747572655f64617465223a22323032362d31322d3035222c2264657374696e6174696f6e223a22434f52222c226f726967696e223a224d4558227d7d",
+      "expected_signature_hex": "490def9feabed39236788b1a5873d98c55115efc27e08db3351cda9904634d02a5cf960b78976c62a1dc3319abe0195756959d17c580ce8bb5337ce3da8c690e"
+    },
+    {
+      "name": "v2_sin_condiciones_ni_busqueda",
+      "tests": "v2 con presupuesto, sin condiciones ni search_fields.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "off_session_consent": true,
+          "monthly_budget": 300
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "expected_message": "{\"agent_id\":\"agt_saturday\",\"constraints\":{\"allowed_categories\":[\"travel.flights\"],\"allowed_merchants\":[\"mch_vuelaya\"],\"conditions\":[],\"currency\":\"USD\",\"max_amount_per_purchase_cents\":15000,\"max_uses\":3,\"monthly_budget_cents\":30000,\"off_session_consent\":true},\"created_at\":\"2026-11-16T10:00:00Z\",\"expires_at\":\"2026-11-30T23:59:59Z\",\"key_id\":\"key_00112233445566778899aabbccddeeff\",\"mandate_id\":\"mnd_marta_mbx3k2\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"owner\":\"marta@example.com\",\"public_key\":\"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\",\"purpose\":\"agentbuyer:mandate:v2\",\"search_fields\":{}}",
+      "expected_message_utf8_hex": "7b226167656e745f6964223a226167745f7361747572646179222c22636f6e73747261696e7473223a7b22616c6c6f7765645f63617465676f72696573223a5b2274726176656c2e666c6967687473225d2c22616c6c6f7765645f6d65726368616e7473223a5b226d63685f7675656c617961225d2c22636f6e646974696f6e73223a5b5d2c2263757272656e6379223a22555344222c226d61785f616d6f756e745f7065725f70757263686173655f63656e7473223a31353030302c226d61785f75736573223a332c226d6f6e74686c795f6275646765745f63656e7473223a33303030302c226f66665f73657373696f6e5f636f6e73656e74223a747275657d2c22637265617465645f6174223a22323032362d31312d31365431303a30303a30305a222c22657870697265735f6174223a22323032362d31312d33305432333a35393a35395a222c226b65795f6964223a226b65795f3030313132323333343435353636373738383939616162626363646465656666222c226d616e646174655f6964223a226d6e645f6d617274615f6d6278336b32222c226e6f6e6365223a223030313132323333343435353636373738383939616162626363646465656666222c226f776e6572223a226d61727461406578616d706c652e636f6d222c227075626c69635f6b6579223a2264373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161222c22707572706f7365223a226167656e7462757965723a6d616e646174653a7632222c227365617263685f6669656c6473223a7b7d7d",
+      "expected_signature_hex": "6113e0451693a4271f977566595779ac4c64700d7ab2747f6c19a4f44b92405ee08bb883e55245bcd0ceac880fe01cfdcbec56df482c5c4c2cf680f6078a2f01"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "presupuesto_cero",
+      "tests": "Un presupuesto de 0 no es un presupuesto (para no tenerlo, se omite).",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": 0
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints.monthly_budget"
+    },
+    {
+      "name": "presupuesto_negativo",
+      "tests": "Negativo.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": -5
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints.monthly_budget"
+    },
+    {
+      "name": "presupuesto_tres_decimales",
+      "tests": "Tres decimales.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": "10.125"
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints.monthly_budget"
+    },
+    {
+      "name": "presupuesto_flotante_impreciso",
+      "tests": "0.30000000000000004 no es un monto en centavos.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": 0.30000000000000004
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints.monthly_budget"
+    },
+    {
+      "name": "presupuesto_nulo",
+      "tests": "null no es \"sin presupuesto\": es un dato fuera de la spec.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": null
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints.monthly_budget"
+    },
+    {
+      "name": "presupuesto_booleano",
+      "tests": "Un booleano no es un monto.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": true
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints.monthly_budget"
+    },
+    {
+      "name": "presupuesto_en_centavos_crudos",
+      "tests": "monthly_budget_cents es la forma FIRMADA, no una entrada: clave desconocida (D-17).",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget_cents": 50000
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints"
+    },
+    {
+      "name": "constraint_desconocida_v2",
+      "tests": "D-17 sigue en v2: max_executions_per_month no existe.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "max_executions_per_month": 3
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v2"
+      },
+      "error_field": "constraints"
+    },
+    {
+      "name": "presupuesto_en_v1",
+      "tests": "monthly_budget no existe en v1: firmar con purpose v1 lo rechaza (D-17).",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true,
+          "monthly_budget": 500
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v1"
+      },
+      "error_field": "constraints"
+    },
+    {
+      "name": "purpose_desconocido",
+      "tests": "Una versión que la spec no conoce.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:mandate:v3"
+      },
+      "error_field": "purpose"
+    },
+    {
+      "name": "purpose_de_registro",
+      "tests": "El purpose del registro de llave nunca firma un mandato.",
+      "inputs": {
+        "mandate_id": "mnd_marta_mbx3k2",
+        "owner_email": "marta@example.com",
+        "key_id": "key_00112233445566778899aabbccddeeff",
+        "public_key": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "agent_id": "agt_saturday",
+        "constraints": {
+          "currency": "USD",
+          "max_amount_per_purchase": 150,
+          "allowed_categories": [
+            "travel.flights"
+          ],
+          "allowed_merchants": [
+            "mch_vuelaya"
+          ],
+          "max_uses": 3,
+          "conditions": [
+            {
+              "type": "price_below",
+              "value": 140
+            }
+          ],
+          "off_session_consent": true
+        },
+        "search_fields": {
+          "origin": "MEX",
+          "destination": "COR",
+          "departure_date": "2026-12-05"
+        },
+        "expires_at": "2026-11-30T23:59:59Z",
+        "created_at": "2026-11-16T10:00:00Z",
+        "nonce": "00112233445566778899aabbccddeeff",
+        "purpose": "agentbuyer:register-key:v1"
+      },
+      "error_field": "purpose"
+    }
+  ]
+}

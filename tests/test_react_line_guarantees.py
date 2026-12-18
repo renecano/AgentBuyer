@@ -5,8 +5,9 @@ se retiró (P-08). Cada garantía que probaba y que no tenía equivalente en la 
 React/API se prueba aquí. Al portarlas apareció un bug real en las disputas: un
 intento RECHAZADO se resolvía como "compra verificada y aprobada" a cargo del titular.
 """
+
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,16 +19,28 @@ from api.main import app
 from audit.log import get_trail_events
 from core import merchant_search
 from core.mandate_store import get_mandate
-from tests.conftest import TEST_ADMIN_EMAIL, TEST_USER_EMAIL, KeyRegistrar, SignedMandatePoster, verify_as_service
+from tests.conftest import (
+    TEST_ADMIN_EMAIL,
+    TEST_USER_EMAIL,
+    KeyRegistrar,
+    SignedMandatePoster,
+    verify_as_service,
+)
 from tests.storage import tamper_document
 
 pytestmark = pytest.mark.usefixtures("service_key")
 
 MANDATE = {
-    "mandate_id": "mnd_react", "human": {"id": "hum_x", "display_name": "X"}, "agent": {"id": "agt_saturday"},
+    "mandate_id": "mnd_react",
+    "human": {"id": "hum_x", "display_name": "X"},
+    "agent": {"id": "agt_saturday"},
     "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
-    "constraints": {"max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-                    "allowed_merchants": ["mch_vuelaya"], "max_uses": 3},
+    "constraints": {
+        "max_amount_per_purchase": 150,
+        "allowed_categories": ["travel.flights"],
+        "allowed_merchants": ["mch_vuelaya"],
+        "max_uses": 3,
+    },
 }
 
 
@@ -36,9 +49,19 @@ def owner() -> dict:
 
 
 def attempt(mandate_id: str = "mnd_react", cents: int = 12000, currency: str = "USD") -> dict:
-    return {"attempt_id": f"att_{secrets.token_hex(4)}", "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
-            "purchase": {"merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": cents,
-                         "currency": currency, "description": "Flight BUE-COR", "metadata": {"price_cents": cents}}}
+    return {
+        "attempt_id": f"att_{secrets.token_hex(4)}",
+        "mandate_id": mandate_id,
+        "presented_by_agent": "agt_saturday",
+        "purchase": {
+            "merchant_id": "mch_vuelaya",
+            "category": "travel.flights",
+            "amount_cents": cents,
+            "currency": currency,
+            "description": "Flight BUE-COR",
+            "metadata": {"price_cents": cents},
+        },
+    }
 
 
 def check(result: dict, rule: str) -> dict:
@@ -70,6 +93,7 @@ def mine(poster) -> str:
 
 # ── Cada decisión queda en el ledger (de test_circuit) ──────────────────────
 
+
 def test_an_unknown_mandate_is_rejected_and_recorded(client):
     body = attempt("mnd_does_not_exist")
     result = verify_as_service(client, body).json()
@@ -78,9 +102,14 @@ def test_an_unknown_mandate_is_rejected_and_recorded(client):
     assert [event["verdict"] for event in verifications(body["attempt_id"])] == ["REJECT"]
 
 
-@pytest.mark.parametrize("cents, currency, verdict", [
-    (12000, "USD", "APPROVE"), (20000, "USD", "ESCALATE"), (12000, "EUR", "REJECT"),
-])
+@pytest.mark.parametrize(
+    "cents, currency, verdict",
+    [
+        (12000, "USD", "APPROVE"),
+        (20000, "USD", "ESCALATE"),
+        (12000, "EUR", "REJECT"),
+    ],
+)
 def test_every_verdict_is_recorded_exactly_once(client, mine, cents, currency, verdict):
     body = attempt(cents=cents, currency=currency)
     assert verify_as_service(client, body).json()["verdict"] == verdict
@@ -93,6 +122,7 @@ def test_the_firewall_receives_the_signed_limit_and_the_price_in_cents(client, m
     def spy(**kwargs):
         seen.update(kwargs)
         return {"veredicto": "APPROVE", "resumen_para_humano": "ok"}
+
     monkeypatch.setattr(verify_api, "auditoria_cognitiva_firewall", spy)
     assert verify_as_service(client, attempt(cents=13999)).json()["verdict"] == "APPROVE"
     assert seen["mandate_constraints"]["max_amount_per_purchase_cents"] == 15000
@@ -100,6 +130,7 @@ def test_the_firewall_receives_the_signed_limit_and_the_price_in_cents(client, m
 
 
 # ── Estado vivo y expiración (de test_live_state) ───────────────────────────
+
 
 def test_an_unreadable_stored_expiry_fails_closed(client, mine):
     tamper_document("mnd_react", lambda document: document.__setitem__("expires_at", "not-a-date"))
@@ -110,7 +141,7 @@ def test_an_unreadable_stored_expiry_fails_closed(client, mine):
 
 def test_expiry_is_visible_in_get_mandate_and_rejects(client, poster, monkeypatch):
     signed = poster.create(MANDATE)
-    expires_at = datetime.strptime(signed["mandate"]["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    expires_at = datetime.strptime(signed["mandate"]["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     monkeypatch.setattr(mandate_store_module, "_utcnow", lambda: expires_at + timedelta(seconds=1))
     assert client.get("/mandates/mnd_react", headers=owner()).json()["live_state"]["status"] == "expired"
     result = verify_as_service(client, attempt()).json()
@@ -134,8 +165,11 @@ def test_pause_resume_and_revoke_are_what_get_mandate_and_verify_see(client, min
 
 # ── Disputas (de test_circuit; aquí apareció el bug) ────────────────────────
 
+
 def dispute(client, attempt_id: str) -> dict:
-    response = client.post("/disputes/file", json={"attempt_id": attempt_id, "mandate_id": "mnd_react"}, headers=owner())
+    response = client.post(
+        "/disputes/file", json={"attempt_id": attempt_id, "mandate_id": "mnd_react"}, headers=owner()
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -159,8 +193,14 @@ def test_a_purchase_that_was_never_approved_protects_the_cardholder(client, mine
 def test_an_escalation_approved_by_the_person_is_the_cardholders(client, mine):
     body = attempt(cents=20000)
     assert verify_as_service(client, body).json()["verdict"] == "ESCALATE"
-    assert client.post("/mandates/mnd_react/approve_escalation",
-                       json={"purchase_attempt_id": body["attempt_id"], "decision": "approve"}, headers=owner()).status_code == 200
+    assert (
+        client.post(
+            "/mandates/mnd_react/approve_escalation",
+            json={"purchase_attempt_id": body["attempt_id"], "decision": "approve"},
+            headers=owner(),
+        ).status_code
+        == 200
+    )
     assert dispute(client, body["attempt_id"])["verdict"] == "HUMAN_LIABLE_VALID_MANDATE"
 
 
@@ -175,6 +215,7 @@ def test_an_approval_after_the_revocation_is_the_merchants(client, mine):
 
 
 # ── GET /mandates: cada uno ve lo suyo (7.2) ────────────────────────────────
+
 
 def test_listing_mandates_shows_only_your_own(client, poster, admin_headers):
     """Antes devolvía TODOS los mandatos del sistema a cualquier usuario autenticado,

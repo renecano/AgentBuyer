@@ -6,6 +6,9 @@
 mandatos que ya no son válidos (409).
 Todo por HTTP con tokens reales; mandatos firmados por su titular; red simulada.
 """
+
+from datetime import UTC
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,7 +18,7 @@ from audit.log import append_entry, get_trail_events, get_trail_for
 from core import mandate_store, merchant_search
 from core.auth_tokens import create_access_token
 from core.quotas import PerSubjectQuota
-from tests.conftest import FakeClock, TEST_USER_EMAIL, verify_as_service
+from tests.conftest import TEST_USER_EMAIL, FakeClock, verify_as_service
 from tests.storage import live_state, stored_document
 
 # 4.2 (P-03): /verify es la verificación del comercio/agente: credencial `service`.
@@ -52,8 +55,10 @@ def mandate(mandate_id: str) -> dict:
         "agent": {"id": "agt_saturday"},
         "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
         "constraints": {
-            "max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-            "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
+            "max_amount_per_purchase": 150,
+            "allowed_categories": ["travel.flights"],
+            "allowed_merchants": ["mch_vuelaya"],
+            "max_uses": 3,
             "conditions": [{"type": "price_below", "value": 150}],
         },
     }
@@ -68,21 +73,40 @@ def two_users(signed_poster):
 
 
 def verify(client, mandate_id: str, attempt_id: str, amount_cents: int = 10000) -> dict:
-    return verify_as_service(client, {
-        "attempt_id": attempt_id, "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
-        "purchase": {"merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": amount_cents,
-                     "currency": "USD", "metadata": {"price_cents": amount_cents}},
-    }).json()
+    return verify_as_service(
+        client,
+        {
+            "attempt_id": attempt_id,
+            "mandate_id": mandate_id,
+            "presented_by_agent": "agt_saturday",
+            "purchase": {
+                "merchant_id": "mch_vuelaya",
+                "category": "travel.flights",
+                "amount_cents": amount_cents,
+                "currency": "USD",
+                "metadata": {"price_cents": amount_cents},
+            },
+        },
+    ).json()
 
 
 # ── POST /agent/run ─────────────────────────────────────────────────────────
 
+
 def test_agent_run_matrix(client, two_users, quota, admin_headers):
     body = {"mandate_id": "mnd_mine"}
     assert client.post("/agent/run", json=body).status_code == 401
-    assert client.post("/agent/run", json=body, headers={"Authorization": "Bearer not-a-valid-jwt"}).status_code == 401
+    assert (
+        client.post("/agent/run", json=body, headers={"Authorization": "Bearer not-a-valid-jwt"}).status_code
+        == 401
+    )
     assert client.post("/agent/run", json=body, headers=bearer(OTHER)).status_code == 403
-    assert client.post("/agent/run", json={"mandate_id": "mnd_nope"}, headers=bearer(TEST_USER_EMAIL)).status_code == 404
+    assert (
+        client.post(
+            "/agent/run", json={"mandate_id": "mnd_nope"}, headers=bearer(TEST_USER_EMAIL)
+        ).status_code
+        == 404
+    )
     assert client.post("/agent/run", json=body, headers=bearer(TEST_USER_EMAIL)).status_code == 200
     assert client.post("/agent/run", json=body, headers=admin_headers).status_code == 200
 
@@ -97,11 +121,20 @@ def test_agent_run_quota_429_with_retry_after(client, two_users, quota):
 
     assert exceeded.status_code == 429
     assert exceeded.headers["Retry-After"] == str(3600 - 600)
-    assert "retry-after" in client.post("/agent/run", json={"mandate_id": "mnd_mine"},
-                                        headers={**headers, "Origin": "http://localhost:5173"}
-                                        ).headers.get("access-control-expose-headers", "").lower()
+    assert (
+        "retry-after"
+        in client.post(
+            "/agent/run",
+            json={"mandate_id": "mnd_mine"},
+            headers={**headers, "Origin": "http://localhost:5173"},
+        )
+        .headers.get("access-control-expose-headers", "")
+        .lower()
+    )
     # La cuota es POR usuario: otra persona sigue pudiendo usar el agente en su mandato.
-    assert client.post("/agent/run", json={"mandate_id": "mnd_theirs"}, headers=bearer(OTHER)).status_code == 200
+    assert (
+        client.post("/agent/run", json={"mandate_id": "mnd_theirs"}, headers=bearer(OTHER)).status_code == 200
+    )
     # Y vuelve cuando la ventana pasa.
     clock.advance(3000)
     assert client.post("/agent/run", json={"mandate_id": "mnd_mine"}, headers=headers).status_code == 200
@@ -112,15 +145,21 @@ def test_agent_run_rejected_before_searching_does_not_spend_quota(client, two_us
     headers = bearer(TEST_USER_EMAIL)
     other_fields = {"origin": "MEX", "destination": "MIA", "departure_date": "2026-12-05"}
     for _ in range(limiter.limit + 2):
-        response = client.post("/agent/run", json={"mandate_id": "mnd_mine", "search_fields": other_fields}, headers=headers)
+        response = client.post(
+            "/agent/run", json={"mandate_id": "mnd_mine", "search_fields": other_fields}, headers=headers
+        )
         assert response.status_code == 422  # el 422 devuelve el uso
     # Ni un no-dueño gasta la cuota del dueño.
     for _ in range(limiter.limit + 2):
-        assert client.post("/agent/run", json={"mandate_id": "mnd_mine"}, headers=bearer(OTHER)).status_code == 403
+        assert (
+            client.post("/agent/run", json={"mandate_id": "mnd_mine"}, headers=bearer(OTHER)).status_code
+            == 403
+        )
     assert client.post("/agent/run", json={"mandate_id": "mnd_mine"}, headers=headers).status_code == 200
 
 
 # ── GET /audit (P-04) ───────────────────────────────────────────────────────
+
 
 def test_audit_matrix_user_sees_only_own_and_admin_sees_all(client, two_users, admin_headers):
     verify(client, "mnd_mine", "att_mine")
@@ -141,15 +180,25 @@ def test_trail_filters_by_attempt_id(client, two_users):
     verify(client, "mnd_mine", "att_one")
     verify(client, "mnd_mine", "att_two")
     assert {event["attempt_id"] for event in get_trail_for("auditor", attempt_id="att_one")} == {"att_one"}
-    assert {event["attempt_id"] for event in get_trail_for("human", "mnd_mine", attempt_id="att_two")} == {"att_two"}
+    assert {event["attempt_id"] for event in get_trail_for("human", "mnd_mine", attempt_id="att_two")} == {
+        "att_two"
+    }
 
 
 # ── POST /disputes/file y GET /disputes ─────────────────────────────────────
 
+
 def dispute(client, headers, mandate_id: str, attempt_id: str):
-    return client.post("/disputes/file", json={
-        "attempt_id": attempt_id, "mandate_id": mandate_id, "claimant_id": "hum_x", "reason": "I don't recognize it.",
-    }, headers=headers)
+    return client.post(
+        "/disputes/file",
+        json={
+            "attempt_id": attempt_id,
+            "mandate_id": mandate_id,
+            "claimant_id": "hum_x",
+            "reason": "I don't recognize it.",
+        },
+        headers=headers,
+    )
 
 
 def test_dispute_matrix(client, two_users, admin_headers):
@@ -185,15 +234,23 @@ def test_list_disputes_shows_only_own(client, two_users, admin_headers):
     dispute(client, bearer(TEST_USER_EMAIL), "mnd_mine", "att_mine")
     dispute(client, bearer(OTHER), "mnd_theirs", "att_theirs")
 
-    assert {claim["mandate_id"] for claim in client.get("/disputes", headers=bearer(TEST_USER_EMAIL)).json()} == {"mnd_mine"}
-    assert {claim["mandate_id"] for claim in client.get("/disputes", headers=admin_headers).json()} >= {"mnd_mine", "mnd_theirs"}
+    assert {
+        claim["mandate_id"] for claim in client.get("/disputes", headers=bearer(TEST_USER_EMAIL)).json()
+    } == {"mnd_mine"}
+    assert {claim["mandate_id"] for claim in client.get("/disputes", headers=admin_headers).json()} >= {
+        "mnd_mine",
+        "mnd_theirs",
+    }
 
 
 # ── POST /audit/reset (P-05) ────────────────────────────────────────────────
 # 6.3 (cambio de contrato): la ruta ya no existe, ni siquiera en desarrollo. El ledger
 # vive en la base y la base impide borrarlo (tests/test_ledger_persistence.py).
 
-def test_audit_reset_no_longer_exists_even_for_an_admin_in_dev_mode(client, two_users, auth_headers, admin_headers, monkeypatch):
+
+def test_audit_reset_no_longer_exists_even_for_an_admin_in_dev_mode(
+    client, two_users, auth_headers, admin_headers, monkeypatch
+):
     append_entry({"type": "verification", "mandate_id": "mnd_mine", "summary": "keep me"})
     before = len(get_trail_events())
     monkeypatch.setenv("AUTH_DEV_MODE", "true")
@@ -205,6 +262,7 @@ def test_audit_reset_no_longer_exists_even_for_an_admin_in_dev_mode(client, two_
 
 # ── Escalaciones sobre mandatos que ya no son válidos ───────────────────────
 
+
 def escalated(client, mandate_id: str) -> str:
     result = verify(client, mandate_id, "att_big", amount_cents=30000)
     assert result["verdict"] == "ESCALATE"
@@ -212,8 +270,11 @@ def escalated(client, mandate_id: str) -> str:
 
 
 def approve(client, mandate_id: str, attempt_id: str, headers):
-    return client.post(f"/mandates/{mandate_id}/approve_escalation",
-                       json={"purchase_attempt_id": attempt_id, "decision": "approve"}, headers=headers)
+    return client.post(
+        f"/mandates/{mandate_id}/approve_escalation",
+        json={"purchase_attempt_id": attempt_id, "decision": "approve"},
+        headers=headers,
+    )
 
 
 @pytest.mark.parametrize("action", ["revoke", "pause"])
@@ -225,11 +286,12 @@ def test_cannot_approve_escalation_on_revoked_or_paused_mandate(client, two_user
 
 
 def test_cannot_approve_escalation_on_expired_mandate(client, two_users, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+
     headers = bearer(TEST_USER_EMAIL)
     attempt = escalated(client, "mnd_mine")
     expires = datetime.strptime(stored_document("mnd_mine")["expires_at"], "%Y-%m-%dT%H:%M:%SZ")
-    monkeypatch.setattr(mandate_store, "_utcnow", lambda: expires.replace(tzinfo=timezone.utc) + timedelta(seconds=1))
+    monkeypatch.setattr(mandate_store, "_utcnow", lambda: expires.replace(tzinfo=UTC) + timedelta(seconds=1))
     assert approve(client, "mnd_mine", attempt, headers).status_code == 409
 
 
@@ -244,5 +306,3 @@ def test_cannot_approve_escalation_when_the_signing_key_was_revoked(client, sign
     assert response.status_code == 409
     assert "revoked" in response.json()["detail"]
     assert live_state("mnd_mine")["uses_count"] == 0
-
-

@@ -8,9 +8,10 @@ exacta, sin aritmética de flotantes, y fail-closed (más de 2 decimales, negati
 no finitos o fuera del rango seguro → error). Así un monto que el titular firmó y uno
 que el engine compara usan una sola regla.
 """
+
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 
 from mandate.mandate_message import MandateMessageError, to_cents as _spec_to_cents
 
@@ -29,8 +30,11 @@ def to_cents(value: Any, field: str = "amount") -> int:
         raise MoneyError(str(error)) from None
 
 
-def is_cents(value: Any) -> bool:
-    """¿`value` es un monto en centavos válido (entero, no bool, ≥ 0)?"""
+def is_cents(value: Any) -> TypeGuard[int]:
+    """¿`value` es un monto en centavos válido (entero, no bool, ≥ 0)?
+
+    TypeGuard (no TypeIs): un False NO implica "no es int" (un entero negativo da False).
+    """
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 

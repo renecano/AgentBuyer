@@ -1,10 +1,10 @@
 """Fixtures compartidos de la suite."""
-from datetime import datetime, timedelta, timezone
+
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from core.auth_tokens import ROLE_ADMIN, create_access_token
-
 
 # Clave SOLO para la suite (>= 32 bytes). No es la clave de desarrollo del código.
 TEST_JWT_SECRET = "pytest-only-jwt-secret-not-used-anywhere-else-0123456789"
@@ -66,6 +66,7 @@ def service_headers(auth_config, monkeypatch) -> dict[str, str]:
 
 # ── Registro de llaves con PRUEBA DE POSESIÓN (flujo real completo) ──────────
 
+
 class FakeClock:
     """Reloj controlable para servicios con TTL (OTP, challenges)."""
 
@@ -103,7 +104,8 @@ class KeyRegistrar:
         monkeypatch.setattr(keys_api, "step_up_otp_service", self.otp_service)
         monkeypatch.setattr(keys_api, "challenge_service", self.challenge_service)
         monkeypatch.setattr(
-            keys_api, "send_step_up_email",
+            keys_api,
+            "send_step_up_email",
             lambda email, code, ttl: self.outbox.append({"email": email, "code": code}) or True,
         )
 
@@ -114,13 +116,18 @@ class KeyRegistrar:
     @staticmethod
     def new_private_key():
         from cryptography.hazmat.primitives.asymmetric import ed25519
+
         return ed25519.Ed25519PrivateKey.generate()
 
     @staticmethod
     def public_hex(private_key) -> str:
         from cryptography.hazmat.primitives import serialization
-        return private_key.public_key().public_bytes(
-            serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+
+        return (
+            private_key.public_key()
+            .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            .hex()
+        )
 
     def challenge(self, headers: dict[str, str]) -> dict:
         """Step-up OTP + challenge para el dueño de `headers`."""
@@ -137,7 +144,10 @@ class KeyRegistrar:
     @staticmethod
     def sign(private_key, challenge: dict, owner_email: str, public_key_hex: str) -> str:
         from core.key_challenges import registration_message
-        message = registration_message(challenge["challenge_id"], challenge["nonce"], owner_email, public_key_hex)
+
+        message = registration_message(
+            challenge["challenge_id"], challenge["nonce"], owner_email, public_key_hex
+        )
         return private_key.sign(message).hex()
 
     def register(self, email: str, private_key=None, *, headers=None, public_key_hex=None, extra=None):
@@ -163,14 +173,17 @@ def key_registrar(client, monkeypatch) -> KeyRegistrar:
 
 # ── Mandatos firmados por el titular (como el navegador desde el 3.4) ────────
 
+
 def utc_stamp(moment: datetime) -> str:
     """ISO 8601 UTC con Z y precisión de segundos (formato firmado del 3.2)."""
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # Lo que envía MandateCreator.tsx desde el 3.4 (submitMandate → lib/signedMandate):
 # los montos son el TEXTO que tecleó la persona; la spec los pasa a centavos.
 REACT_MANDATE_INPUTS = {
+    # 8.3 (P-18): el wizard firma la spec v2 (lib/signedMandate.ts) y lo declara.
+    "purpose": "agentbuyer:mandate:v2",
     "agent_id": "agt_saturday",
     "constraints": {
         "max_amount_per_purchase": "150",
@@ -201,15 +214,24 @@ class MandateSigner:
 
     _counter = 0
 
-    def __init__(self, client, registrar: "KeyRegistrar", email: str, *, private_key=None, now=None,
-                 base_inputs: dict | None = None, human: dict | None = None):
+    def __init__(
+        self,
+        client,
+        registrar: "KeyRegistrar",
+        email: str,
+        *,
+        private_key=None,
+        now=None,
+        base_inputs: dict | None = None,
+        human: dict | None = None,
+    ):
         self.client = client
         self.registrar = registrar
         self.email = email
         self.headers = KeyRegistrar.bearer(email)
         self.private_key = private_key or registrar.new_private_key()
         self.public_key = registrar.public_hex(self.private_key)
-        self.now = now or (lambda: datetime.now(timezone.utc))
+        self.now = now or (lambda: datetime.now(UTC))
         self.base_inputs = base_inputs or REACT_MANDATE_INPUTS
         self.human = human or {**REACT_HUMAN_CONTACT, "email": email}
         self.key_id: str | None = None
@@ -219,8 +241,10 @@ class MandateSigner:
         from core import owner_keys
 
         if key_id_hex is not None:
+
             class FixedUuid:
                 hex = key_id_hex
+
             with monkeypatch.context() as patch:
                 patch.setattr(owner_keys.uuid, "uuid4", lambda: FixedUuid())
                 response, _, _ = self.registrar.register(self.email, self.private_key, headers=self.headers)
@@ -241,13 +265,17 @@ class MandateSigner:
         MandateSigner._counter += 1
         created = self.now()
         inputs = copy.deepcopy(self.base_inputs)
-        inputs.update({
-            "mandate_id": f"mnd_signed_{MandateSigner._counter}",
-            "created_at": utc_stamp(created),
-            "expires_at": utc_stamp((created + timedelta(days=30)).replace(hour=23, minute=59, second=59)),
-            "nonce": secrets.token_hex(16),
-            "key_id": self.key_id,
-        })
+        inputs.update(
+            {
+                "mandate_id": f"mnd_signed_{MandateSigner._counter}",
+                "created_at": utc_stamp(created),
+                "expires_at": utc_stamp(
+                    (created + timedelta(days=30)).replace(hour=23, minute=59, second=59)
+                ),
+                "nonce": secrets.token_hex(16),
+                "key_id": self.key_id,
+            }
+        )
         inputs.pop("owner_email", None)
         inputs.pop("public_key", None)
         for path, value in changes.items():
@@ -256,8 +284,12 @@ class MandateSigner:
             for parent in parents:
                 target = target[parent]
             target[leaf] = value
-        message = mandate_signing_message(**{**inputs, "owner_email": self.email, "public_key": self.public_key})
+        message = mandate_signing_message(
+            **{**inputs, "owner_email": self.email, "public_key": self.public_key}
+        )
         return {
+            # Como el navegador: el cuerpo declara la versión que firmó (sin ella, v1).
+            **({"purpose": inputs["purpose"]} if "purpose" in inputs else {}),
             "mandate_id": inputs["mandate_id"],
             "human": dict(self.human),
             "agent": {"id": inputs["agent_id"], "display_name": "Saturday"},
@@ -324,12 +356,16 @@ class SignedMandatePoster:
         if "human" in mandate:
             signed["human"] = copy.deepcopy(mandate["human"])
         if "agent" in mandate:
-            signed["agent"] = {key: value for key, value in mandate["agent"].items() if key in ("id", "display_name")}
+            signed["agent"] = {
+                key: value for key, value in mandate["agent"].items() if key in ("id", "display_name")
+            }
         return signed
 
     def post(self, mandate: dict, email: str | None = None, headers: dict | None = None):
         signer = self.signer_for(email or self.default_email)
-        return self.client.post("/mandates", json=self.body(mandate, email), headers=headers or signer.headers)
+        return self.client.post(
+            "/mandates", json=self.body(mandate, email), headers=headers or signer.headers
+        )
 
     def create(self, mandate: dict, email: str | None = None) -> dict:
         response = self.post(mandate, email)
@@ -346,6 +382,7 @@ def signed_poster(client, key_registrar):
 
 
 # ── /verify es la verificación del comercio/agente (4.2, P-03) ───────────────
+
 
 @pytest.fixture()
 def service_key(monkeypatch):

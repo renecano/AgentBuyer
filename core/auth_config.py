@@ -1,4 +1,5 @@
 """Configuración compartida de autenticación."""
+
 import os
 
 

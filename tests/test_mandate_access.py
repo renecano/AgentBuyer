@@ -4,6 +4,7 @@ Complementa test_mandate_owner.py (que prueba la función assert_can_access_mand
 en aislamiento): aquí se prueba por HTTP, con tokens reales, que la autorización
 ocurre ANTES del efecto — un no-dueño recibe 403 y el mandato no se mueve.
 """
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -40,9 +41,12 @@ def react_payload(mandate_id: str = MANDATE_ID) -> dict:
         "agent": {"id": "agt_saturday", "display_name": "Saturday"},
         "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-10-01"},
         "constraints": {
-            "max_amount_per_purchase": 150, "currency": "USD",
-            "allowed_categories": ["travel.flights"], "allowed_merchants": ["mch_vuelaya"],
-            "max_uses": 3, "conditions": [{"type": "price_below", "value": 150}],
+            "max_amount_per_purchase": 150,
+            "currency": "USD",
+            "allowed_categories": ["travel.flights"],
+            "allowed_merchants": ["mch_vuelaya"],
+            "max_uses": 3,
+            "conditions": [{"type": "price_below", "value": 150}],
             "off_session_consent": True,
         },
     }
@@ -78,6 +82,7 @@ def call(client, method, path, body, headers=None):
 
 # ── La matriz completa: 401 sin token, 403 si no es tuyo ────────────────────
 
+
 @pytest.mark.parametrize("endpoint", PROTECTED, ids=PROTECTED_IDS)
 def test_without_token_is_401(client, owned_mandate, endpoint):
     response = call(client, *endpoint)
@@ -112,13 +117,18 @@ def test_admin_passes_authorization_on_someone_elses_mandate(client, owned_manda
 
 # ── Y además: el efecto no ocurre cuando se deniega ─────────────────────────
 
-def test_another_user_cannot_revoke_and_the_mandate_stays_active(client, owned_mandate, auth_headers, other_headers):
+
+def test_another_user_cannot_revoke_and_the_mandate_stays_active(
+    client, owned_mandate, auth_headers, other_headers
+):
     assert client.post(f"/mandates/{MANDATE_ID}/revoke", headers=other_headers).status_code == 403
 
     assert status_of(client, auth_headers) == "active"  # el 403 fue antes del efecto
 
 
-def test_admin_operates_someone_elses_mandate_and_the_owner_revokes(client, owned_mandate, auth_headers, admin_headers):
+def test_admin_operates_someone_elses_mandate_and_the_owner_revokes(
+    client, owned_mandate, auth_headers, admin_headers
+):
     # Un admin opera mandatos ajenos (soporte), y el efecto sí ocurre.
     assert client.post(f"/mandates/{MANDATE_ID}/pause", headers=admin_headers).status_code == 200
     assert status_of(client, auth_headers) == "paused"
@@ -152,14 +162,17 @@ def test_unknown_mandate_is_404_for_an_authenticated_user(client, auth_headers):
 
 # ── El flujo de React de punta a punta ──────────────────────────────────────
 
-def test_react_flow_create_then_operate_with_the_same_token(client, signed_poster, auth_headers, other_headers):
+
+def test_react_flow_create_then_operate_with_the_same_token(
+    client, signed_poster, auth_headers, other_headers
+):
     """Lo que hace el navegador: crear con el token de la sesión y seguir usando
     ESE mismo token para leer y revocar. Es el flujo central de la UI."""
     assert signed_poster.post(react_payload(), email=TEST_USER_EMAIL, headers=auth_headers).status_code == 201
 
     record = client.get(f"/mandates/{MANDATE_ID}", headers=auth_headers)
     assert record.status_code == 200
-    assert set(record.json()) == {"mandate", "live_state"}
+    assert set(record.json()) == {"mandate", "live_state", "month_usage"}  # 8.3: + month_usage
 
     assert client.post(f"/mandates/{MANDATE_ID}/revoke", headers=auth_headers).status_code == 200
     assert client.get(f"/audit/{MANDATE_ID}", headers=auth_headers).status_code == 200

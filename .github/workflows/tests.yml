@@ -1,27 +1,63 @@
 name: tests
 
-# Puerta de merge: ningún PR entra a main sin backend (pytest) Y frontend (build + vitest) en verde.
+# Puerta de merge: ningún PR entra a main sin backend (lint, tipos, pytest con cobertura),
+# frontend (lint, build, vitest con cobertura) y la auditoría de dependencias en verde.
 on:
   pull_request:
   push:
     branches: [main]
 
+# El workflow solo lee el repo.
+permissions:
+  contents: read
+
+# Las actions van fijadas por SHA (8.2, cadena de suministro): un tag se puede mover, un
+# commit no. Dependabot (.github/dependabot.yml) propone las actualizaciones.
+
 jobs:
-  pytest:
+  python-quality:
+    name: ruff + mypy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q
+      # Configuración de las tres herramientas en pyproject.toml.
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+
+  pytest:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.13 y 3.14: las dos versiones soportadas sobre las que corre el lock.
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      # --cov: cobertura con ramas; bajo el umbral de pyproject.toml (fail_under) falla.
+      - run: pytest -q --cov --cov-report=term
 
   frontend-build:
+    name: frontend (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # LTS vigentes: 24 (mantenimiento hasta abr 2028) y 26 (activa desde oct 2026).
+        node-version: ["24", "26"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Guardia de codificación: un editor mal configurado ya corrompió .tsx
       # a CP-1252 ("búsqueda" -> "b├║squeda"). Estas secuencias jamás aparecen
       # en fuente UTF-8 legítima; si aparecen, el PR no entra.
@@ -31,18 +67,41 @@ jobs:
             echo "::error::Archivos con texto corrupto (mojibake CP-1252). Configura tu editor a UTF-8."
             exit 1
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: ${{ matrix.node-version }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      # `npm run build` = `tsc -b && vite build`: falla ante cualquier error de
-      # TypeScript/JSX, atrapando las páginas en blanco antes del merge.
       - run: npm ci
         working-directory: frontend
+      # ESLint (eslint.config.js): cero errores y cero avisos.
+      - run: npm run lint
+        working-directory: frontend
+      # `npm run build` = `tsc -b && vite build`: falla ante cualquier error de
+      # TypeScript/JSX, atrapando las páginas en blanco antes del merge.
       - run: npm run build
         working-directory: frontend
-      # Vitest: incluye la canonicalización compartida, que lee los mismos vectores
-      # de shared/ que pytest. Si un lado cambia sus bytes, su job se pone en rojo.
-      - run: npm test
+      # Vitest con cobertura: incluye la canonicalización compartida, que lee los mismos
+      # vectores de shared/ que pytest; bajo los umbrales de vitest.config.ts falla.
+      - run: npm run test:coverage
+        working-directory: frontend
+
+  supply-chain:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # pip-audit fijado aparte (requirements-audit.txt); audita el lock completo de
+      # runtime + desarrollo. Cualquier advisory conocido pone el CI en rojo.
+      - run: pip install -r requirements-audit.txt
+      - run: pip-audit -r requirements-dev.txt
+      # npm audit lee package-lock.json sin instalar nada; cualquier severidad falla.
+      - run: npm audit
         working-directory: frontend

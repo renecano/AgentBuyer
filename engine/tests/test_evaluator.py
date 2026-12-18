@@ -11,9 +11,10 @@ Cambios deliberados de contrato (R4), cada uno con su test:
 - una condición desconocida escalaba → REJECT (no hay nada que una persona apruebe);
 - la moneda distinta no se miraba → REJECT.
 """
+
 import pytest
 
-from engine.evaluator import evaluate
+from engine.evaluator import _check_price_below, evaluate
 from engine.grammar import MAX_SEQUENCE_LENGTH, parse_and_evaluate
 
 CAP = 15000
@@ -32,7 +33,9 @@ def make_mandate() -> dict:
     }
 
 
-def make_attempt(amount_cents, category: str = "travel.flights", merchant_id: str = "mch_vuelaya", currency: str = "USD") -> dict:
+def make_attempt(
+    amount_cents, category: str = "travel.flights", merchant_id: str = "mch_vuelaya", currency: str = "USD"
+) -> dict:
     return {
         "category": category,
         "merchant_id": merchant_id,
@@ -52,10 +55,10 @@ def rules_failed(result: dict) -> set:
 
 CASES = [
     # (id, amount_cents, category,     merchant,        uses, verdict,    regla que falla)
-    ("A", 13000, "travel.flights", "mch_vuelaya",   0, "APPROVE",  None),
-    ("B", 30000, "travel.flights", "mch_vuelaya",   0, "ESCALATE", "amount"),
-    ("C", 13000, "hotel",          "mch_vuelaya",   0, "ESCALATE", "category"),
-    ("D", 13000, "travel.flights", "mch_vuelaya",   3, "ESCALATE", "uses"),
+    ("A", 13000, "travel.flights", "mch_vuelaya", 0, "APPROVE", None),
+    ("B", 30000, "travel.flights", "mch_vuelaya", 0, "ESCALATE", "amount"),
+    ("C", 13000, "hotel", "mch_vuelaya", 0, "ESCALATE", "category"),
+    ("D", 13000, "travel.flights", "mch_vuelaya", 3, "ESCALATE", "uses"),
     ("E", 13000, "travel.flights", "otro_comercio", 0, "ESCALATE", "merchant"),
 ]
 
@@ -69,27 +72,44 @@ def test_contract_cases(amount, category, merchant, uses, expected_verdict, fail
     result = evaluate(make_mandate(), make_live_state(uses), make_attempt(amount, category, merchant))
 
     assert result["verdict"] == expected_verdict, result["reason"]
-    assert [c["rule"] for c in result["checks"]] == ["amount", "category", "merchant", "uses", "condition.price_below"]
+    assert [c["rule"] for c in result["checks"]] == [
+        "amount",
+        "category",
+        "merchant",
+        "uses",
+        "condition.price_below",
+    ]
     for check in result["checks"]:
         assert isinstance(check["pass"], bool) and isinstance(check["detail"], str) and check["detail"]
-    assert rules_failed(result) == (set() if failing_rule is None else {failing_rule} | ({"condition.price_below"} if failing_rule == "amount" else set()))
+    assert rules_failed(result) == (
+        set()
+        if failing_rule is None
+        else {failing_rule} | ({"condition.price_below"} if failing_rule == "amount" else set())
+    )
     assert isinstance(result["reason"], str) and result["reason"]
 
 
 def test_nested_attempt_shape_from_core_is_flattened():
-    nested = {"attempt_id": "att_x", "mandate_id": "mnd_x", "presented_by_agent": "agt_1",
-              "purchase": make_attempt(13000)}
+    nested = {
+        "attempt_id": "att_x",
+        "mandate_id": "mnd_x",
+        "presented_by_agent": "agt_1",
+        "purchase": make_attempt(13000),
+    }
     assert evaluate(make_mandate(), make_live_state(0), nested)["verdict"] == "APPROVE"
 
 
 def test_never_raises_always_returns_contract_shape():
-    result = evaluate({"constraints": {"max_amount_per_purchase_cents": "no-un-numero"}}, {}, {"amount_cents": 10})
+    result = evaluate(
+        {"constraints": {"max_amount_per_purchase_cents": "no-un-numero"}}, {}, {"amount_cents": 10}
+    )
     assert result["verdict"] == "REJECT"
     assert result["checks"] and not result["checks"][0]["pass"]
     assert result["reason"]
 
 
 # ── Límites exactos (en centavos, sin flotantes) ────────────────────────────
+
 
 def test_amount_exactly_at_cap_passes_amount_but_fails_price_below():
     """amount usa <= y price_below usa <: en exactamente 150.00 el primero pasa."""
@@ -117,8 +137,12 @@ def test_multiple_failures_all_reported():
 
 # ── Montos inválidos → REJECT (5.1) ─────────────────────────────────────────
 
-@pytest.mark.parametrize("amount", [None, 0, -100, -1, 150.5, 1500.0, "1500", True], ids=[
-    "missing", "zero", "negative", "minus-one-cent", "float-fraction", "float-integral", "text", "bool"])
+
+@pytest.mark.parametrize(
+    "amount",
+    [None, 0, -100, -1, 150.5, 1500.0, "1500", True],
+    ids=["missing", "zero", "negative", "minus-one-cent", "float-fraction", "float-integral", "text", "bool"],
+)
 def test_invalid_amount_is_rejected_not_escalated(amount):
     """Antes: un monto ausente escalaba y uno negativo o un float pasaban. Un monto
     que no es un entero de centavos > 0 no tiene nada que una persona pueda aprobar."""
@@ -142,10 +166,14 @@ def test_missing_currency_is_rejected():
 
 
 def test_currency_is_compared_normalized():
-    assert evaluate(make_mandate(), make_live_state(0), make_attempt(13000, currency=" usd "))["verdict"] == "APPROVE"
+    assert (
+        evaluate(make_mandate(), make_live_state(0), make_attempt(13000, currency=" usd "))["verdict"]
+        == "APPROVE"
+    )
 
 
 # ── Mandatos que no autorizan nada → REJECT (5.1) ───────────────────────────
+
 
 def test_mandate_without_amount_limit_is_rejected():
     """Antes: constraints vacías aprobaban "vacuamente" cualquier monto."""
@@ -177,7 +205,9 @@ def test_unknown_or_malformed_condition_is_rejected():
     assert rules_failed(result) == {"condition.frequency_per_month"}
 
     mandate = make_mandate()
-    mandate["constraints"]["conditions"] = [{"type": "price_below", "value": 150.0}]  # en unidades: mal formada
+    mandate["constraints"]["conditions"] = [
+        {"type": "price_below", "value": 150.0}
+    ]  # en unidades: mal formada
     result = evaluate(mandate, make_live_state(0), make_attempt(13000))
     assert result["verdict"] == "REJECT"
     assert rules_failed(result) == {"condition.price_below"}
@@ -185,27 +215,49 @@ def test_unknown_or_malformed_condition_is_rejected():
 
 # ── Igualdad exacta (5.1) ───────────────────────────────────────────────────
 
-@pytest.mark.parametrize("allowed, presented, ok", [
-    (["travel"], "travel_giftcards", False),          # antes: substring → pasaba
-    (["flights"], "travel.flights", False),           # antes: endswith → pasaba
-    (["travel.flights"], "travel.flights.giftcards", False),
-    (["travel.flights"], " Travel.Flights ", True),    # normalizado
-    (["*"], "lo.que.sea", True),                       # comodín explícito
-])
+
+@pytest.mark.parametrize(
+    "allowed, presented, ok",
+    [
+        (["travel"], "travel_giftcards", False),  # antes: substring → pasaba
+        (["flights"], "travel.flights", False),  # antes: endswith → pasaba
+        (["travel.flights"], "travel.flights.giftcards", False),
+        (["travel.flights"], " Travel.Flights ", True),  # normalizado
+        (["*"], "lo.que.sea", True),  # comodín explícito
+    ],
+)
 def test_category_is_exact_normalized_equality(allowed, presented, ok):
     mandate = make_mandate()
     mandate["constraints"]["allowed_categories"] = allowed
-    by_rule = {c["rule"]: c["pass"] for c in evaluate(mandate, make_live_state(0), make_attempt(13000, presented))["checks"]}
+    by_rule = {
+        c["rule"]: c["pass"]
+        for c in evaluate(mandate, make_live_state(0), make_attempt(13000, presented))["checks"]
+    }
     assert by_rule["category"] is ok
 
 
-@pytest.mark.parametrize("presented, ok", [("mch_vuelaya", True), ("MCH_VuelaYa", True), ("mch_vuelaya_fake", False), ("vuelaya", False), (None, False)])
+@pytest.mark.parametrize(
+    "presented, ok",
+    [
+        ("mch_vuelaya", True),
+        ("MCH_VuelaYa", True),
+        ("mch_vuelaya_fake", False),
+        ("vuelaya", False),
+        (None, False),
+    ],
+)
 def test_merchant_is_exact_normalized_equality(presented, ok):
-    by_rule = {c["rule"]: c["pass"] for c in evaluate(make_mandate(), make_live_state(0), make_attempt(13000, merchant_id=presented))["checks"]}
+    by_rule = {
+        c["rule"]: c["pass"]
+        for c in evaluate(make_mandate(), make_live_state(0), make_attempt(13000, merchant_id=presented))[
+            "checks"
+        ]
+    }
     assert by_rule["merchant"] is ok
 
 
 # ── Datos del intento ───────────────────────────────────────────────────────
+
 
 def test_missing_uses_count_defaults_to_zero():
     by_rule = {c["rule"]: c["pass"] for c in evaluate(make_mandate(), {}, make_attempt(13000))["checks"]}
@@ -241,14 +293,19 @@ def test_multiple_conditions_each_get_their_own_check():
 
 
 def test_verdict_is_always_one_of_the_three_contract_values():
-    for mandate, live_state, attempt in [({}, {}, {}), ({"constraints": None}, {}, {}), (None, None, None),
-                                         ({"constraints": {"conditions": [{}]}}, {}, {"amount_cents": 1})]:
+    for mandate, live_state, attempt in [
+        ({}, {}, {}),
+        ({"constraints": None}, {}, {}),
+        (None, None, None),
+        ({"constraints": {"conditions": [{}]}}, {}, {"amount_cents": 1}),
+    ]:
         result = evaluate(mandate, live_state, attempt)
         assert result["verdict"] in ("APPROVE", "REJECT", "ESCALATE")
         assert isinstance(result["checks"], list) and isinstance(result["reason"], str)
 
 
 # ── Gramática de expresiones (5.1) ──────────────────────────────────────────
+
 
 def test_missing_field_does_not_satisfy_not_equal():
     """Antes: `merchant != 'mch_x'` era True si el intento no traía comercio (fail-open)."""
@@ -257,11 +314,14 @@ def test_missing_field_does_not_satisfy_not_equal():
     assert parse_and_evaluate("price < 150", {}) is False
 
 
-@pytest.mark.parametrize("expression", [
-    f"'a' * {MAX_SEQUENCE_LENGTH + 1} != ''",      # sin tope sería True
-    f"[0] * {MAX_SEQUENCE_LENGTH + 1} != []",      # sin tope sería True
-    f"{MAX_SEQUENCE_LENGTH + 1} * 'ab' != ''",     # el orden de los operandos no importa
-])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        f"'a' * {MAX_SEQUENCE_LENGTH + 1} != ''",  # sin tope sería True
+        f"[0] * {MAX_SEQUENCE_LENGTH + 1} != []",  # sin tope sería True
+        f"{MAX_SEQUENCE_LENGTH + 1} * 'ab' != ''",  # el orden de los operandos no importa
+    ],
+)
 def test_sequence_repetition_is_bounded(expression):
     """Antes: 'a'*999999999 construía un string de 1 GB (DoS). Ahora se corta antes de
     construirlo: una expresión que SIN tope sería verdadera falla cerrado."""
@@ -277,6 +337,14 @@ def test_small_repetition_still_works():
 
 
 def test_deep_or_long_expressions_fail_closed():
-    assert parse_and_evaluate("not " * 100 + "True", {}) is False   # profundidad del AST
+    assert parse_and_evaluate("not " * 100 + "True", {}) is False  # profundidad del AST
     assert parse_and_evaluate("1 + " * 600 + "1 > 0", {}) is False  # largo
     assert parse_and_evaluate("not not True", {}) is True
+
+
+@pytest.mark.parametrize("limit", [None, "15000", -1, 1.5, True])
+def test_price_below_with_an_invalid_limit_never_passes(limit):
+    """8.2: sin un límite válido en centavos, la condición no se cumple (fail-closed),
+    en vez de comparar con None y depender de la excepción."""
+    check = _check_price_below({"type": "price_below", "value_cents": limit}, 100)
+    assert check["pass"] is False

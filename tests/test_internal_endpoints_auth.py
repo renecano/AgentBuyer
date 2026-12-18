@@ -15,18 +15,19 @@ mandatos sellados por el servidor en el registro vivo). Este era el único endpo
 de producto con identidad `service`; hasta que /verify lo sea (4.2, P-03), la
 mecánica de require_service se prueba contra una ruta de prueba (SERVICE_PROBE) que
 solo depende de ella y no aparece en el esquema OpenAPI."""
+
 import jwt
 import pytest
 from fastapi import Depends
 from fastapi.testclient import TestClient
 
 import api.auth as auth_api
-import core.notifications as notifications
 from api.main import app
+from api.security import Principal, require_service
 from audit.log import append_entry, get_trail_events
+from core import notifications
 from core.auth_config import MIN_SERVICE_KEY_BYTES, ServiceKeyConfigError, service_api_keys
 from core.auth_tokens import ISSUER, create_access_token
-from api.security import Principal, require_service
 from core.email_otp import EmailOtpService
 from tests.conftest import TEST_ADMIN_EMAIL, TEST_JWT_SECRET, TEST_SERVICE_KEY
 
@@ -67,7 +68,9 @@ def service_probe():
 
     app.add_api_route(SERVICE_PROBE, probe, methods=["POST"], include_in_schema=False)
     yield calls
-    app.router.routes[:] = [route for route in app.router.routes if getattr(route, "path", None) != SERVICE_PROBE]
+    app.router.routes[:] = [
+        route for route in app.router.routes if getattr(route, "path", None) != SERVICE_PROBE
+    ]
 
 
 @pytest.fixture()
@@ -85,6 +88,7 @@ def bearer(token: str) -> dict:
 
 
 # ── 401: sin credencial o con credencial inválida ───────────────────────────
+
 
 @pytest.mark.parametrize("endpoint", BEARER_ENDPOINTS.items(), ids=ids(BEARER_ENDPOINTS))
 def test_bearer_endpoint_without_token_is_401(client, endpoint):
@@ -161,6 +165,7 @@ def test_forged_admin_claim_is_401_not_403(client, admin_headers):
 
 # ── Credenciales que no se mezclan ──────────────────────────────────────────
 
+
 def test_admin_jwt_does_not_open_service_endpoint(client, admin_headers, service_headers):
     response = client.post(SERVICE_PROBE, headers=admin_headers)
     assert response.status_code == 401
@@ -182,13 +187,21 @@ def test_service_endpoint_fails_closed_without_configured_key(client, monkeypatc
 
 # ── Pares sin credencial / credencial correcta (el efecto solo ocurre con ella) ──
 
-@pytest.mark.parametrize("method, path, body", [
-    ("GET", "/inbox/messages", None),
-    ("POST", "/notifications/send-ticket", {"email": "victim@example.com"}),
-    ("POST", "/purchases/att_forged/approve-exception", {}),
-    ("POST", "/webhooks/stripe", {"data": {"object": {"metadata": {"mandate_id": "mnd_x"}, "amount": 13000}}}),
-    ("POST", "/webhooks/travel-provider", {"email": "victim@example.com", "mandate_id": "mnd_x"}),
-])
+
+@pytest.mark.parametrize(
+    "method, path, body",
+    [
+        ("GET", "/inbox/messages", None),
+        ("POST", "/notifications/send-ticket", {"email": "victim@example.com"}),
+        ("POST", "/purchases/att_forged/approve-exception", {}),
+        (
+            "POST",
+            "/webhooks/stripe",
+            {"data": {"object": {"metadata": {"mandate_id": "mnd_x"}, "amount": 13000}}},
+        ),
+        ("POST", "/webhooks/travel-provider", {"email": "victim@example.com", "mandate_id": "mnd_x"}),
+    ],
+)
 def test_demo_routes_retired_in_7_1_are_gone(client, admin_headers, monkeypatch, method, path, body):
     """7.1 (P-06, P-07): ni siquiera un admin las alcanza, y nada se escribe ni se envía.
     Los webhooks ni siquiera pedían credencial: cualquiera podía escribir en el ledger."""
@@ -220,8 +233,12 @@ def test_retired_routes_are_gone(client, auth_headers, service_headers):
 def test_service_key_rotation_accepts_any_configured_key(client, monkeypatch):
     monkeypatch.setenv("SERVICE_API_KEY", "old-service-key-0123456789, new-service-key-0123456789")
 
-    assert client.post(SERVICE_PROBE, headers={"X-Service-Key": "old-service-key-0123456789"}).status_code == 200
-    assert client.post(SERVICE_PROBE, headers={"X-Service-Key": "new-service-key-0123456789"}).status_code == 200
+    assert (
+        client.post(SERVICE_PROBE, headers={"X-Service-Key": "old-service-key-0123456789"}).status_code == 200
+    )
+    assert (
+        client.post(SERVICE_PROBE, headers={"X-Service-Key": "new-service-key-0123456789"}).status_code == 200
+    )
     assert client.post(SERVICE_PROBE, headers={"X-Service-Key": "retired-key"}).status_code == 401
 
 
@@ -239,11 +256,13 @@ def test_list_mandates_requires_token(client, auth_headers):
 
 # ── Rol emitido por el login real (/auth/email/check) ───────────────────────
 
+
 def _login(client, monkeypatch, email: str) -> dict:
     codes = []
     monkeypatch.setattr(auth_api, "otp_service", EmailOtpService())
     monkeypatch.setattr(
-        auth_api, "send_verification_email",
+        auth_api,
+        "send_verification_email",
         lambda address, code, ttl_seconds: codes.append(code) or True,
     )
     client.post("/auth/email/start", json={"email": email})
@@ -329,13 +348,21 @@ def _openapi_security_by_operation() -> dict[tuple[str, str], set[str]]:
     def kind(scheme: dict) -> str:
         if scheme.get("type") == "http" and scheme.get("scheme", "").lower() == "bearer":
             return "bearer"
-        if scheme.get("type") == "apiKey" and scheme.get("in") == "header" and scheme.get("name") == "X-Service-Key":
+        if (
+            scheme.get("type") == "apiKey"
+            and scheme.get("in") == "header"
+            and scheme.get("name") == "X-Service-Key"
+        ):
             return "service_key"
         return f"other:{scheme}"
 
-    kinds = {name: kind(scheme) for name, scheme in schema.get("components", {}).get("securitySchemes", {}).items()}
+    kinds = {
+        name: kind(scheme) for name, scheme in schema.get("components", {}).get("securitySchemes", {}).items()
+    }
     return {
-        (method.upper(), path): {kinds[name] for requirement in operation.get("security", []) for name in requirement}
+        (method.upper(), path): {
+            kinds[name] for requirement in operation.get("security", []) for name in requirement
+        }
         for path, operations in schema["paths"].items()
         for method, operation in operations.items()
     }
@@ -363,6 +390,7 @@ def test_each_internal_endpoint_declares_the_right_security_scheme():
 
 # ── Salvaguarda de SERVICE_API_KEY (largo mínimo) ───────────────────────────
 
+
 def test_short_service_key_is_rejected_as_invalid_config(monkeypatch, caplog):
     # Una key corta, aunque venga junto a una válida, invalida la configuración.
     monkeypatch.setenv("SERVICE_API_KEY", "valid-service-key-0123456789," + "x" * (MIN_SERVICE_KEY_BYTES - 1))
@@ -370,10 +398,12 @@ def test_short_service_key_is_rejected_as_invalid_config(monkeypatch, caplog):
         service_api_keys()
 
     # Al arrancar: error claro y la app no inicia.
-    with caplog.at_level("CRITICAL", logger="agentbuyer.startup"):
-        with pytest.raises(ServiceKeyConfigError):
-            with TestClient(app):
-                pass
+    with (
+        caplog.at_level("CRITICAL", logger="agentbuyer.startup"),
+        pytest.raises(ServiceKeyConfigError),
+        TestClient(app),
+    ):
+        pass
     assert "SERVICE_API_KEY" in caplog.text and str(MIN_SERVICE_KEY_BYTES) in caplog.text
 
 

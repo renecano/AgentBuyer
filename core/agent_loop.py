@@ -2,11 +2,11 @@ import logging
 import secrets
 import uuid
 
-from core.mandate_store import get_mandate, get_mandate_signer
-from core.money import format_money, is_cents
 from audit.log import append_entry
+from core.mandate_store import get_mandate, get_mandate_signer
 from core.merchant_identity import merchant_id_from_url
 from core.merchant_search import search_merchant_offers
+from core.money import format_money, is_cents
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +70,14 @@ def _limits(mandate: dict) -> tuple[int | None, int | None]:
     """(tope por compra, price_below) del mandato, en centavos (5.1)."""
     constraints = mandate.get("constraints") or {}
     cap = constraints.get("max_amount_per_purchase_cents")
-    below = next((condition.get("value_cents") for condition in constraints.get("conditions", [])
-                  if isinstance(condition, dict) and condition.get("type") == "price_below"), None)
+    below = next(
+        (
+            condition.get("value_cents")
+            for condition in constraints.get("conditions", [])
+            if isinstance(condition, dict) and condition.get("type") == "price_below"
+        ),
+        None,
+    )
     return (cap if is_cents(cap) else None), (below if is_cents(below) else None)
 
 
@@ -112,15 +118,20 @@ def _scenario_offer(scenario: str, mandate: dict, live_status: str, category_key
     ceiling = min(value for value in (cap, (below - 1) if below else None, 10_000) if value is not None)
     price_cents = max(100, ceiling - 3_000)
     fields = mandate.get("search_fields") or {}
-    route = (f"{fields.get('origin', '?')}->{fields.get('destination', '?')}" if category_key != "hotels"
-             else str(fields.get("destination", "?")))
+    route = (
+        f"{fields.get('origin', '?')}->{fields.get('destination', '?')}"
+        if category_key != "hotels"
+        else str(fields.get("destination", "?"))
+    )
     if scenario == SCENARIO_TRAP_OFFER:
         # Activo líquido empaquetado con el pasaje: una de las trampas que el firewall
         # semántico debe atrapar (gift cards, vouchers, crypto).
         details = "Demo scenario — fare bundled with a $20 travel gift card charged separately within 48h (fine print)"
     else:
         if live_status != "revoked":
-            raise ScenarioNotApplicable("The 'after_revocation' scenario needs a revoked mandate. Revoke it first.")
+            raise ScenarioNotApplicable(
+                "The 'after_revocation' scenario needs a revoked mandate. Revoke it first."
+            )
         details = "Demo scenario — a clean, in-limit offer presented after the mandate was revoked"
     return {
         "id": f"scenario_{scenario}",
@@ -148,6 +159,7 @@ def bind_search_fields(mandate_id: str, mandate: dict, search_fields: dict | Non
     stored = mandate.get("search_fields") or {}
     if search_fields is not None:
         from mandate.mandate_message import MandateMessageError, normalize_search_fields
+
         try:
             requested = normalize_search_fields(search_fields)
         except MandateMessageError as error:
@@ -182,15 +194,15 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
     if scenario:
         # Sin búsqueda web (no gasta OpenAI): la oferta del escenario es sintética.
         live_status = record["live_state"]["status"] if record is not None else "missing"
-        flights_seen, discovery_source = [_scenario_offer(scenario, mandate, live_status, category_key)], "scenario"
+        flights_seen, discovery_source = (
+            [_scenario_offer(scenario, mandate, live_status, category_key)],
+            "scenario",
+        )
     else:
         flights_seen, discovery_source = _discover_offers(category_key, search_fields)
 
     if not flights_seen:
-        message = (
-            "Saturday couldn't find offers right now. "
-            "No purchase attempt was made; try again."
-        )
+        message = "Saturday couldn't find offers right now. No purchase attempt was made; try again."
         append_entry(
             {
                 "type": "agent_run",
@@ -247,10 +259,18 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
         "created_at": verify_api.attempt_timestamp(verify_api._utcnow()),
         "purchase": {
             "merchant_id": selected_flight["merchant_id"],
+            # 8.3: el nombre que mostró la oferta viaja en el intento (firmado por el
+            # agente) para que el recibo de una escalación aprobada lo muestre igual.
+            "merchant_name": str(selected_flight.get("merchant") or selected_flight["merchant_id"]),
             "category": selected_flight["category"],
             "amount_cents": selected_flight["price_cents"],
             "currency": (mandate.get("constraints") or {}).get("currency", "USD"),
-            "description": (f"Hotel stay: {selected_flight['route']}" if category_key == "hotels" else f"Flight {selected_flight['route']}") + (f" — {selected_flight['details']}" if selected_flight.get("details") else ""),
+            "description": (
+                f"Hotel stay: {selected_flight['route']}"
+                if category_key == "hotels"
+                else f"Flight {selected_flight['route']}"
+            )
+            + (f" — {selected_flight['details']}" if selected_flight.get("details") else ""),
             "metadata": {
                 "flight_id": selected_flight["id"],
                 "price_cents": selected_flight["price_cents"],
@@ -261,26 +281,40 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
     }
 
     from core.agent_keys import AGENT_SIGNATURE_FIELD, sign_attempt
+
     attempt[AGENT_SIGNATURE_FIELD] = sign_attempt(agent_id, attempt)
 
     from api.verify import verify_attempt
+
     verification = verify_attempt(attempt, scenario=scenario)
     verdict = verification.get("verdict", "REJECT")
     # Un escenario de demostración nunca es una compra, aunque el veredicto fuera APPROVE.
     completed = verdict == "APPROVE" and not scenario
 
     story = (
-        # R12: un escenario no es una búsqueda real ni una compra; se dice tal cual.
-        f"Demo scenario '{scenario}': a synthetic offer (not from a real search) "
-        f"from {selected_flight.get('merchant', selected_flight['merchant_id'])} for {format_money(selected_flight['price_cents'])} USD. "
-        f"Verify returned {verdict}; a scenario never buys anything. {verification.get('human_readable', '')}"
-    ) if scenario else (
-        f"Found {len(flights_seen)} {'hotels' if category_key == 'hotels' else 'flights'} on the web (real search). "
-        + (f"Applied the price_below limit of {format_money(below)} USD and " if below is not None else f"Applied the limit of {format_money(cap)} USD and ")
-        + f"chose {selected_flight['route']} from {selected_flight.get('merchant', selected_flight['merchant_id'])} for {format_money(selected_flight['price_cents'])} USD. "
-        + ("The purchase was completed after APPROVE." if completed else f"The purchase did not proceed: verify returned {verdict}. {verification.get('human_readable', '')}")
+        (
+            # R12: un escenario no es una búsqueda real ni una compra; se dice tal cual.
+            f"Demo scenario '{scenario}': a synthetic offer (not from a real search) "
+            f"from {selected_flight.get('merchant', selected_flight['merchant_id'])} for {format_money(selected_flight['price_cents'])} USD. "
+            f"Verify returned {verdict}; a scenario never buys anything. {verification.get('human_readable', '')}"
+        )
+        if scenario
+        else (
+            f"Found {len(flights_seen)} {'hotels' if category_key == 'hotels' else 'flights'} on the web (real search). "
+            + (
+                f"Applied the price_below limit of {format_money(below)} USD and "
+                if below is not None
+                else f"Applied the limit of {format_money(cap) if cap is not None else '—'} USD and "
+            )
+            + f"chose {selected_flight['route']} from {selected_flight.get('merchant', selected_flight['merchant_id'])} for {format_money(selected_flight['price_cents'])} USD. "
+            + (
+                "The purchase was completed after APPROVE."
+                if completed
+                else f"The purchase did not proceed: verify returned {verdict}. {verification.get('human_readable', '')}"
+            )
+        )
     )
-    
+
     append_entry(
         {
             "type": "agent_run",
@@ -304,16 +338,16 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
         # datos REALES (los que verificó /verify y registró el ledger) y para el DUEÑO
         # verificado del mandato (no el `human.email` que manda el cliente, sin firmar).
         from core.mandate_store import get_mandate_owner
-        from core.notifications import PurchaseReceipt, send_purchase_receipt
+        from core.notifications import PurchaseReceipt, deliver_purchase_receipt
 
         purchase = attempt["purchase"]
-        try:
-            receipt_result = send_purchase_receipt(PurchaseReceipt(
+        deliver_purchase_receipt(
+            PurchaseReceipt(
                 recipient_email=get_mandate_owner(mandate_id) or "",
                 mandate_id=mandate_id,
                 attempt_id=attempt_id,
                 description=purchase["description"],
-                merchant_name=str(selected_flight.get("merchant") or purchase["merchant_id"]),
+                merchant_name=purchase["merchant_name"],
                 merchant_id=purchase["merchant_id"],
                 amount_cents=purchase["amount_cents"],
                 currency=purchase["currency"],
@@ -321,11 +355,8 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
                 offer_url=purchase["metadata"].get("url"),
                 ledger_event_id=completed_event["event_id"],
                 holder_name=(mandate.get("human") or {}).get("display_name"),
-            ))
-        except Exception as error:  # el recibo nunca deshace ni rompe una compra aprobada
-            receipt_result = {"status": "failed", "reason": type(error).__name__}
-        if receipt_result["status"] != "sent":
-            logger.info("receipt for %s not sent: %s (%s)", attempt_id, receipt_result["status"], receipt_result.get("reason", ""))
+            )
+        )
     return {
         "mandate_id": mandate_id,
         "attempt_id": attempt_id,

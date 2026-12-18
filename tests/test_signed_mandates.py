@@ -9,37 +9,49 @@ Además, cada vector de shared/mandate_signing_vectors.json se envía TAL CUAL (
 bytes, misma firma del RFC 8032): el servidor acepta exactamente lo que el frontend
 ya reproduce byte a byte (mandateMessage.test.ts).
 """
+
 import copy
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
-import core.agent_loop as agent_loop
 import core.mandate_store as store_module
 import core.signed_mandates as signed_module
 from api.main import app
-from core import mandate_store, owner_keys
+from core import agent_loop, mandate_store, owner_keys
 from core.auth_tokens import create_access_token
 from core.mandate_store import get_mandate_signer
 from tests.conftest import TEST_USER_EMAIL, KeyRegistrar, MandateSigner, verify_as_service
-from sqlalchemy.exc import IntegrityError
-from tests.storage import (all_mandate_ids, insert_mandate_without_signer, live_state, mandate_exists, move_keys_of_owner,
-                           set_owner, stored_document, tamper_document)
+from tests.storage import (
+    all_mandate_ids,
+    insert_mandate_without_signer,
+    live_state,
+    mandate_exists,
+    move_keys_of_owner,
+    set_owner,
+    stored_document,
+    tamper_document,
+)
 
 # 4.2 (P-03): /verify es la verificación del comercio/agente: credencial `service`.
 pytestmark = pytest.mark.usefixtures("service_key")
 
-VECTORS = json.loads((Path(__file__).resolve().parent.parent / "shared" / "mandate_signing_vectors.json").read_text(encoding="utf-8"))
+VECTORS = json.loads(
+    (Path(__file__).resolve().parent.parent / "shared" / "mandate_signing_vectors.json").read_text(
+        encoding="utf-8"
+    )
+)
 RFC = VECTORS["rfc8032_test1"]
 RFC_PRIVATE = ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(RFC["secret_key_hex"]))
 BASE_INPUTS = VECTORS["vectors"][0]["inputs"]
 OTHER_OWNER = "otra.persona@example.com"
-NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
 
 
 def stamp(moment: datetime) -> str:
@@ -78,10 +90,18 @@ def client():
 class SignedMandateClient(MandateSigner):
     """El helper de conftest con la base del vector caso_base del 3.2 y el reloj fijo."""
 
-    def __init__(self, client, registrar: KeyRegistrar, clock: Clock, email: str = TEST_USER_EMAIL, private_key=None):
-        super().__init__(client, registrar, email, private_key=private_key, now=lambda: clock.now,
-                         base_inputs=BASE_INPUTS,
-                         human={"id": "hum_marta", "display_name": "Marta", "email": email, "phone": "+00 000 000 0000"})
+    def __init__(
+        self, client, registrar: KeyRegistrar, clock: Clock, email: str = TEST_USER_EMAIL, private_key=None
+    ):
+        super().__init__(
+            client,
+            registrar,
+            email,
+            private_key=private_key,
+            now=lambda: clock.now,
+            base_inputs=BASE_INPUTS,
+            human={"id": "hum_marta", "display_name": "Marta", "email": email, "phone": "+00 000 000 0000"},
+        )
         self.clock = clock
 
     def body(self, **changes) -> dict:
@@ -103,8 +123,12 @@ def attempt(mandate_id: str, attempt_id: str = "att_1", **purchase) -> dict:
         "mandate_id": mandate_id,
         "presented_by_agent": "agt_saturday",
         "purchase": {
-            "merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": 10000, "currency": "USD",
-            "metadata": {"price_cents": 10000}, **purchase,
+            "merchant_id": "mch_vuelaya",
+            "category": "travel.flights",
+            "amount_cents": 10000,
+            "currency": "USD",
+            "metadata": {"price_cents": 10000},
+            **purchase,
         },
     }
 
@@ -119,12 +143,13 @@ def check(result: dict, rule: str) -> dict:
 
 # ── Vectores del 3.2, tal cual ──────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("name", [vector["name"] for vector in VECTORS["vectors"]])
 def test_el_servidor_acepta_cada_vector_del_3_2_byte_a_byte(name, client, key_registrar, clock, monkeypatch):
     vector = next(item for item in VECTORS["vectors"] if item["name"] == name)
     inputs = vector["inputs"]
     owner = inputs["owner_email"].strip().lower()
-    created = datetime.strptime(inputs["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    created = datetime.strptime(inputs["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     clock.now = created + timedelta(seconds=30)
     # La llave del RFC registrada por el flujo real, con el key_id del vector.
     vector_signer = SignedMandateClient(client, key_registrar, clock, email=owner, private_key=RFC_PRIVATE)
@@ -132,19 +157,30 @@ def test_el_servidor_acepta_cada_vector_del_3_2_byte_a_byte(name, client, key_re
     assert vector_signer.key_id == inputs["key_id"]
 
     body = {
-        "mandate_id": inputs["mandate_id"], "agent": {"id": inputs["agent_id"]},
-        "constraints": inputs["constraints"], "expires_at": inputs["expires_at"],
-        "created_at": inputs["created_at"], "nonce": inputs["nonce"], "key_id": inputs["key_id"],
-        "public_key": inputs["public_key"], "signature": vector["expected_signature_hex"],
+        "mandate_id": inputs["mandate_id"],
+        "agent": {"id": inputs["agent_id"]},
+        "constraints": inputs["constraints"],
+        "expires_at": inputs["expires_at"],
+        "created_at": inputs["created_at"],
+        "nonce": inputs["nonce"],
+        "key_id": inputs["key_id"],
+        "public_key": inputs["public_key"],
+        "signature": vector["expected_signature_hex"],
         **({"search_fields": inputs["search_fields"]} if "search_fields" in inputs else {}),
     }
-    response = client.post("/mandates", content=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-                           headers={**bearer(inputs["owner_email"]), "Content-Type": "application/json"})
+    response = client.post(
+        "/mandates",
+        content=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={**bearer(inputs["owner_email"]), "Content-Type": "application/json"},
+    )
 
     assert response.status_code == 201, response.text
     signer_record = get_mandate_signer(inputs["mandate_id"])
     assert signer_record["kind"] == "human"
-    assert signer_record["message_hash"] == hashlib.sha256(vector["expected_message"].encode("utf-8")).hexdigest()
+    assert (
+        signer_record["message_hash"]
+        == hashlib.sha256(vector["expected_message"].encode("utf-8")).hexdigest()
+    )
     # Lo guardado es lo FIRMADO (normalizado), no el cuerpo crudo.
     signed = json.loads(vector["expected_message"])
     stored = response.json()["mandate"]
@@ -153,6 +189,7 @@ def test_el_servidor_acepta_cada_vector_del_3_2_byte_a_byte(name, client, key_re
 
 
 # ── Alta ────────────────────────────────────────────────────────────────────
+
 
 def test_firma_valida_crea_kind_human_y_aprueba(signer, client):
     body = signer.create()
@@ -166,7 +203,9 @@ def test_firma_valida_crea_kind_human_y_aprueba(signer, client):
     result = verify(client, mandate_id)
     assert result["verdict"] == "APPROVE"
     assert check(result, "signature") == {
-        "rule": "signature", "pass": True, "detail": "Valid Ed25519 cardholder signature (registered key).",
+        "rule": "signature",
+        "pass": True,
+        "detail": "Valid Ed25519 cardholder signature (registered key).",
     }
     assert check(result, "payment_token_binding")["pass"] is True
     assert check(result, "off_session_consent")["pass"] is True
@@ -253,14 +292,17 @@ def test_firma_alterada_o_campo_cambiado_antes_de_enviar_da_403(signer):
     assert signer.post(body).status_code == 403
 
 
-@pytest.mark.parametrize("change, expected", [
-    ({"key_id": None}, 422),
-    ({"valid_until": "2026-12-01"}, 422),
-    ({"scope": {"max_amount_per_tx": 1}}, 422),
-    ({"human_pubkey": "ab" * 32}, 422),
-    ({"agent": {"id": "agt_saturday", "extra": 1}}, 422),
-    ({"signature": 123}, 422),
-])
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ({"key_id": None}, 422),
+        ({"valid_until": "2026-12-01"}, 422),
+        ({"scope": {"max_amount_per_tx": 1}}, 422),
+        ({"human_pubkey": "ab" * 32}, 422),
+        ({"agent": {"id": "agt_saturday", "extra": 1}}, 422),
+        ({"signature": 123}, 422),
+    ],
+)
 def test_cuerpo_malformado_da_422(signer, change, expected):
     body = signer.body()
     for key, value in change.items():
@@ -273,20 +315,29 @@ def test_cuerpo_malformado_da_422(signer, change, expected):
     assert not mandate_exists(body["mandate_id"])
 
 
-@pytest.mark.parametrize("name", [
-    entry["name"] for entry in VECTORS["invalid"] if entry["error_field"] not in ("owner", "public_key")
-])
+@pytest.mark.parametrize(
+    "name",
+    [entry["name"] for entry in VECTORS["invalid"] if entry["error_field"] not in ("owner", "public_key")],
+)
 def test_los_invalidos_del_3_2_dan_422(name, signer):
     entry = next(item for item in VECTORS["invalid"] if item["name"] == name)
     inputs = entry["inputs"]
     body = {
-        "mandate_id": inputs["mandate_id"], "agent": {"id": inputs["agent_id"]},
-        "constraints": inputs["constraints"], "search_fields": inputs["search_fields"],
-        "expires_at": inputs["expires_at"], "created_at": inputs["created_at"],
-        "nonce": inputs["nonce"], "key_id": signer.key_id, "signature": "00" * 64,
+        "mandate_id": inputs["mandate_id"],
+        "agent": {"id": inputs["agent_id"]},
+        "constraints": inputs["constraints"],
+        "search_fields": inputs["search_fields"],
+        "expires_at": inputs["expires_at"],
+        "created_at": inputs["created_at"],
+        "nonce": inputs["nonce"],
+        "key_id": signer.key_id,
+        "signature": "00" * 64,
     }
-    response = signer.client.post("/mandates", content=json.dumps(body).encode("utf-8"),
-                                  headers={**signer.headers, "Content-Type": "application/json"})
+    response = signer.client.post(
+        "/mandates",
+        content=json.dumps(body).encode("utf-8"),
+        headers={**signer.headers, "Content-Type": "application/json"},
+    )
     assert response.status_code == 422, (name, response.text)
     assert response.json()["detail"].startswith(entry["error_field"])
 
@@ -296,8 +347,11 @@ def test_montos_se_leen_como_decimal_no_como_float(signer):
     # rechaza en ambos casos; "150.10" como Decimal se acepta exacto (15010 centavos).
     body = signer.body(constraints__max_amount_per_purchase=150.10)
     raw = json.dumps(body).replace('"max_amount_per_purchase": 150.1', '"max_amount_per_purchase": 150.10')
-    response = signer.client.post("/mandates", content=raw.encode("utf-8"),
-                                  headers={**signer.headers, "Content-Type": "application/json"})
+    response = signer.client.post(
+        "/mandates",
+        content=raw.encode("utf-8"),
+        headers={**signer.headers, "Content-Type": "application/json"},
+    )
     assert response.status_code == 201, response.text
     # Se guarda lo firmado, en centavos enteros (5.1): 150.10 → 15010, sin float.
     assert response.json()["mandate"]["constraints"]["max_amount_per_purchase_cents"] == 15010
@@ -305,12 +359,16 @@ def test_montos_se_leen_como_decimal_no_como_float(signer):
 
 # ── Ventana de created_at y anti-replay ─────────────────────────────────────
 
-@pytest.mark.parametrize("offset, expected", [
-    (timedelta(minutes=-11), 422),   # firmado hace más de 10 min
-    (timedelta(minutes=3), 422),     # más de 2 min en el futuro
-    (timedelta(minutes=1), 201),     # reloj del cliente algo adelantado: se tolera
-    (timedelta(minutes=-9), 201),
-])
+
+@pytest.mark.parametrize(
+    "offset, expected",
+    [
+        (timedelta(minutes=-11), 422),  # firmado hace más de 10 min
+        (timedelta(minutes=3), 422),  # más de 2 min en el futuro
+        (timedelta(minutes=1), 201),  # reloj del cliente algo adelantado: se tolera
+        (timedelta(minutes=-9), 201),
+    ],
+)
 def test_ventana_de_created_at(signer, clock, offset, expected):
     signed_at = clock.now + offset
     body = signer.body(created_at=stamp(signed_at))
@@ -346,15 +404,20 @@ def test_los_nonces_viejos_se_olvidan_pero_su_mandato_seria_rechazado_por_viejo(
 
 # ── Sin firma del titular no hay mandato (3.5) ─────────────────────────────
 
+
 def unsigned_payload(mandate_id: str) -> dict:
     return {
         "mandate_id": mandate_id,
         "human": {"id": "hum_marta", "display_name": "Marta"},
         "agent": {"id": "agt_saturday", "display_name": "Saturday"},
         "constraints": {
-            "max_amount_per_purchase": 150, "currency": "USD", "allowed_categories": ["travel.flights"],
-            "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
-            "conditions": [{"type": "price_below", "value": 140}], "off_session_consent": True,
+            "max_amount_per_purchase": 150,
+            "currency": "USD",
+            "allowed_categories": ["travel.flights"],
+            "allowed_merchants": ["mch_vuelaya"],
+            "max_uses": 3,
+            "conditions": [{"type": "price_below", "value": 140}],
+            "off_session_consent": True,
         },
         "valid_until": "2026-11-30",
     }
@@ -372,6 +435,7 @@ def test_firma_propia_del_cliente_ya_no_crea_el_mandato(client, auth_headers):
     """3.5: una firma Ed25519 real con una llave propia NO registrada (el antiguo
     legacy_client) no prueba quién firmó: 422, ni se crea."""
     from tests.legacy_signing import generate_keypair, sign_payload
+
     priv, pub = generate_keypair()
     payload = unsigned_payload("mnd_legacy")
     payload.update(human_pubkey=pub, signature=sign_payload(priv, payload["constraints"]))
@@ -384,22 +448,41 @@ def test_no_hay_mandatos_precargados_ni_sello_de_sistema(client):
     base solo admite firmantes humanos (migración 0003)."""
     from sqlalchemy import insert
     from sqlalchemy.exc import IntegrityError
+
     from core.db import write_tx
     from core.db_schema import mandate_signers, mandates, owner_keys as keys_table
 
     assert all_mandate_ids() == set()
     with write_tx() as connection:
-        connection.execute(insert(keys_table).values(
-            key_id="key_seal", owner_email="x@example.com", public_key="ab" * 32, alg="ed25519",
-            created_at="2026-01-01T00:00:00+00:00", revoked_at=None))
-        connection.execute(insert(mandates).values(
-            mandate_id="mnd_sealed", owner_email=None, document="{}", status="active", uses_count=0,
-            amount_spent_cents=0, revoked_at=None, created_at="2026-01-01T00:00:00.000000+00:00"))
+        connection.execute(
+            insert(keys_table).values(
+                key_id="key_seal",
+                owner_email="x@example.com",
+                public_key="ab" * 32,
+                alg="ed25519",
+                created_at="2026-01-01T00:00:00+00:00",
+                revoked_at=None,
+            )
+        )
+        connection.execute(
+            insert(mandates).values(
+                mandate_id="mnd_sealed",
+                owner_email=None,
+                document="{}",
+                status="active",
+                uses_count=0,
+                amount_spent_cents=0,
+                revoked_at=None,
+                created_at="2026-01-01T00:00:00.000000+00:00",
+            )
+        )
     # Con una llave real, lo único que puede rechazar la fila es el tipo de firmante.
-    with pytest.raises(IntegrityError, match="ck_mandate_signers_kind|CHECK"):
-        with write_tx() as connection:
-            connection.execute(insert(mandate_signers).values(
-                mandate_id="mnd_sealed", kind="system_seal", key_id="key_seal", signed_at="2026-01-01"))
+    with pytest.raises(IntegrityError, match="ck_mandate_signers_kind|CHECK"), write_tx() as connection:
+        connection.execute(
+            insert(mandate_signers).values(
+                mandate_id="mnd_sealed", kind="system_seal", key_id="key_seal", signed_at="2026-01-01"
+            )
+        )
 
 
 # ── /verify sobre lo guardado ───────────────────────────────────────────────
@@ -470,7 +553,10 @@ def test_si_la_llave_pasa_a_otra_cuenta_da_reject(signer, client):
 
     result = verify(client, body["mandate_id"])
     assert result["verdict"] == "REJECT"
-    assert check(result, "signature")["detail"] == "Invalid cardholder signature: the key no longer belongs to the cardholder."
+    assert (
+        check(result, "signature")["detail"]
+        == "Invalid cardholder signature: the key no longer belongs to the cardholder."
+    )
 
 
 def test_cambiar_lo_guardado_por_otra_version_firmada_da_reject(signer, client):
@@ -484,11 +570,15 @@ def test_cambiar_lo_guardado_por_otra_version_firmada_da_reject(signer, client):
     def substitute(stored: dict) -> None:
         stored["constraints"]["max_amount_per_purchase_cents"] = 500000
         stored.update(nonce=rival["nonce"], created_at=rival["created_at"], signature=rival["signature"])
+
     tamper_document(accepted["mandate_id"], substitute)
 
     result = verify(client, accepted["mandate_id"])
     assert result["verdict"] == "REJECT"
-    assert check(result, "signature")["detail"] == "Invalid cardholder signature: the mandate changed after it was signed."
+    assert (
+        check(result, "signature")["detail"]
+        == "Invalid cardholder signature: the mandate changed after it was signed."
+    )
 
 
 def test_llave_revocada_despues_de_crear_deja_sin_efecto_el_mandato(signer, client):
@@ -516,7 +606,10 @@ def test_revocar_cuenta_solo_mandatos_vigentes_de_esa_llave(signer, client, key_
     kept = other_device.create()
     revoked_first = signer.create()
     signer.create()
-    assert client.post(f"/mandates/{revoked_first['mandate_id']}/revoke", headers=signer.headers).status_code == 200
+    assert (
+        client.post(f"/mandates/{revoked_first['mandate_id']}/revoke", headers=signer.headers).status_code
+        == 200
+    )
 
     response = signer.client.delete(f"/keys/{signer.key_id}", headers=signer.headers)
     assert response.json()["mandates_affected"] == 1  # el revocado y el del otro dispositivo no cuentan
@@ -573,8 +666,10 @@ def test_sin_consentimiento_off_session_toda_compra_escala(signer, client):
 def test_con_consentimiento_el_flujo_es_el_normal(signer, client):
     body = signer.create()
     assert verify(client, body["mandate_id"])["verdict"] == "APPROVE"
-    over = verify_as_service(client, attempt(body["mandate_id"], attempt_id="att_2", amount_cents=50000,
-                                               metadata={"price_cents": 50000})).json()
+    over = verify_as_service(
+        client,
+        attempt(body["mandate_id"], attempt_id="att_2", amount_cents=50000, metadata={"price_cents": 50000}),
+    ).json()
     assert over["verdict"] == "ESCALATE"  # fuera de límites: escala como siempre
 
 
@@ -584,19 +679,27 @@ def test_con_consentimiento_el_flujo_es_el_normal(signer, client):
 
 # ── El agente queda atado a lo firmado ──────────────────────────────────────
 
+
 @pytest.fixture()
 def searches(monkeypatch) -> list:
     """Búsqueda web simulada (R15): registra con qué search_fields buscó el agente."""
     calls: list = []
-    monkeypatch.setattr(agent_loop, "search_merchant_offers", lambda category, fields: calls.append(fields) or [])
+    monkeypatch.setattr(
+        agent_loop, "search_merchant_offers", lambda category, fields: calls.append(fields) or []
+    )
     return calls
 
 
 def test_agent_run_con_search_fields_distintos_da_422(signer, client, searches):
     body = signer.create()
-    response = client.post("/agent/run", json={"mandate_id": body["mandate_id"],
-                                               "search_fields": {"origin": "MEX", "destination": "BOG", "departure_date": "2026-12-05"}},
-                           headers=signer.headers)
+    response = client.post(
+        "/agent/run",
+        json={
+            "mandate_id": body["mandate_id"],
+            "search_fields": {"origin": "MEX", "destination": "BOG", "departure_date": "2026-12-05"},
+        },
+        headers=signer.headers,
+    )
     assert response.status_code == 422
     assert searches == []  # ni siquiera buscó
 
@@ -605,23 +708,39 @@ def test_agent_run_usa_lo_firmado(signer, client, searches):
     body = signer.create()
     signed_fields = stored_document(body["mandate_id"])["search_fields"]
 
-    assert client.post("/agent/run", json={"mandate_id": body["mandate_id"]}, headers=signer.headers).status_code == 200
+    assert (
+        client.post("/agent/run", json={"mandate_id": body["mandate_id"]}, headers=signer.headers).status_code
+        == 200
+    )
     # Los mismos campos con otra grafía (espacios) son los mismos tras normalizar.
     same = {key: f" {value} " for key, value in signed_fields.items()}
-    assert client.post("/agent/run", json={"mandate_id": body["mandate_id"], "search_fields": same}, headers=signer.headers).status_code == 200
+    assert (
+        client.post(
+            "/agent/run",
+            json={"mandate_id": body["mandate_id"], "search_fields": same},
+            headers=signer.headers,
+        ).status_code
+        == 200
+    )
     assert searches == [signed_fields, signed_fields]
 
 
 # ── Pendiente del 3.1: Retry-After en el 429 de /keys/challenge ─────────────
 
+
 def test_challenge_bloqueado_manda_retry_after(client, key_registrar):
     headers = bearer(TEST_USER_EMAIL)
     assert client.post("/keys/step-up/start", headers=headers).status_code == 200
     key_registrar.otp_clock.advance(20)
-    statuses = [client.post("/keys/challenge", json={"code": "000000"}, headers=headers) for _ in range(key_registrar.otp_service.max_attempts)]
+    statuses = [
+        client.post("/keys/challenge", json={"code": "000000"}, headers=headers)
+        for _ in range(key_registrar.otp_service.max_attempts)
+    ]
 
     locked = statuses[-1]
-    assert [response.status_code for response in statuses] == [403] * (key_registrar.otp_service.max_attempts - 1) + [429]
+    assert [response.status_code for response in statuses] == [403] * (
+        key_registrar.otp_service.max_attempts - 1
+    ) + [429]
     expected = key_registrar.otp_service.resend_cooldown_seconds - 20
     assert locked.headers["Retry-After"] == str(expected)
     # Y es exactamente cuándo se puede pedir otro código.
@@ -642,20 +761,35 @@ def test_retry_after_del_challenge_se_expone_por_cors(client, key_registrar, mon
 
 # ── 3.5: huecos que señaló la prueba de mutación ────────────────────────────
 
+
 def test_mandato_sin_firmante_registrado_se_rechaza_aunque_su_firma_legada_verifique(client):
     """Un mandato que llegue al registro sin firmante (ni titular ni sello del seed) se
     rechaza: aunque traiga una firma Ed25519 legada que SÍ verificaría con su propia
     llave (el antiguo legacy_client), esa firma no prueba quién la hizo."""
     from tests.legacy_signing import generate_keypair, sign_payload
+
     priv, pub = generate_keypair()
-    constraints = {"max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-                   "allowed_merchants": ["mch_vuelaya"], "max_uses": 3}
+    constraints = {
+        "max_amount_per_purchase": 150,
+        "allowed_categories": ["travel.flights"],
+        "allowed_merchants": ["mch_vuelaya"],
+        "max_uses": 3,
+    }
     insert_mandate_without_signer(
         "mnd_no_signer",
-        {"mandate_id": "mnd_no_signer", "agent": {"id": "agt_saturday"}, "constraints": constraints,
-         "human_pubkey": pub, "signature": sign_payload(priv, constraints)},
+        {
+            "mandate_id": "mnd_no_signer",
+            "agent": {"id": "agt_saturday"},
+            "constraints": constraints,
+            "human_pubkey": pub,
+            "signature": sign_payload(priv, constraints),
+        },
         owner_email=None,
     )
     result = verify(client, "mnd_no_signer")
     assert result["verdict"] == "REJECT"
-    assert check(result, "signature") == {"rule": "signature", "pass": False, "detail": "The mandate has no registered signature."}
+    assert check(result, "signature") == {
+        "rule": "signature",
+        "pass": False,
+        "detail": "The mandate has no registered signature.",
+    }

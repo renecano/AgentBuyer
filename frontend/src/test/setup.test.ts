@@ -8,12 +8,12 @@ import { expect, it } from "vitest";
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed."));
   });
 }
 
 it("IndexedDB (fake-indexeddb) guarda y recupera un CryptoKey Ed25519 no extraíble", async () => {
-  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"])) as CryptoKeyPair;
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
 
   const open = indexedDB.open("setup-smoke", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("keys", { keyPath: "email" });

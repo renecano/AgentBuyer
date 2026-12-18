@@ -1,0 +1,27 @@
+# Dependabot (8.2): propone PRs de actualización; nada se mergea sin el CI en verde.
+# Los PRs de seguridad llegan aparte de este calendario (alertas del repo).
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Los requirements*.txt son un lock completo: un PR por paquete, para revisar cada uno.
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: "/frontend"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Vite, Vitest y el plugin de React se mueven juntos (8.1).
+      vite-toolchain:
+        patterns: ["vite", "vitest", "@vitest/*", "@vitejs/*"]
+      eslint:
+        patterns: ["eslint", "@eslint/*", "typescript-eslint", "eslint-plugin-*", "globals"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

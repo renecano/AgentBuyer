@@ -1,0 +1,85 @@
+# AgentBuyer — configuración de herramientas de calidad (8.2). Las dependencias NO
+# viven aquí: están fijadas en requirements.txt y requirements-dev.txt.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 110
+extend-exclude = ["frontend"]
+
+[tool.ruff.lint]
+# El conjunto por defecto de ruff 0.17 (pyflakes, bugbear, pyupgrade, isort, simplify,
+# blind-except, …) más pycodestyle completo y bandit (S): este proyecto es de seguridad.
+extend-select = ["E", "W", "S"]
+# E501: el largo de línea lo decide `ruff format`; lo que no puede partir (cadenas y
+# comentarios largos) no se rompe a mano.
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: assert es la forma de afirmar en pytest (fuera de los tests no se permite); las
+# fixtures llevan secretos de prueba obviamente ficticios (R13) y `random` genera casos
+# de fuzz: ninguno protege nada.
+"tests/**" = ["S101", "S105", "S311"]
+"core/tests/**" = ["S101", "S105", "S311"]
+"engine/tests/**" = ["S101", "S105", "S311"]
+"conftest.py" = ["S101", "S105"]
+# load_dotenv() debe correr ANTES de importar los módulos que leen el entorno al cargar.
+"api/main.py" = ["E402"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-bugbear]
+# Patrón de FastAPI: las dependencias se declaran como valor por defecto del parámetro.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Header",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Security",
+]
+
+[tool.ruff.format]
+line-ending = "lf"
+
+[tool.mypy]
+# Gradual (8.2): todo el código se revisa con la configuración base; los módulos de la
+# raíz de confianza (autenticación, firma y seguridad de la API) van en modo estricto.
+python_version = "3.13"
+files = ["api", "audit", "core", "engine", "mandate", "scripts", "shared", "run_demo.py"]
+exclude = ["(^|/)tests/"]
+# api/ y scripts/ son paquetes de espacio de nombres (sin __init__.py): la raíz del repo
+# es la base de los paquetes.
+explicit_package_bases = true
+mypy_path = "."
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["core.auth_config", "core.auth_tokens", "mandate.*", "api.security"]
+# Las banderas de `strict`, una por una: `strict = true` dentro de un override se aplica
+# a TODO el proyecto en mypy 2.x (comprobado: 177 errores en módulos fuera de la lista).
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+warn_return_any = true
+no_implicit_reexport = true
+strict_equality = true
+extra_checks = true
+
+[tool.coverage.run]
+branch = true
+source = ["api", "audit", "core", "engine", "mandate", "scripts", "shared"]
+omit = ["*/tests/*"]
+
+[tool.coverage.report]
+skip_empty = true
+# 8.2: umbral = cobertura REAL medida al fijarlo (89,22 % con ramas), redondeada hacia
+# abajo; no es una meta inventada. scripts/verify_ledger.py figura en 0 % porque sus
+# tests lo ejecutan como proceso aparte (la CLI real), que coverage no mide.
+fail_under = 89

@@ -9,12 +9,13 @@ from mandate.sign import generate_keypair, verify_ed25519_bytes
 
 # ── verify_ed25519_bytes: la primitiva para firmas hechas fuera del servidor ──
 
+
 def test_bytes_verification_roundtrip_and_tamper():
     private_key, public_key = generate_keypair()
     from cryptography.hazmat.primitives.asymmetric import ed25519 as _ed
 
     signer = _ed.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(private_key))
-    message = '{"owner":"josé@ejemplo.com"}'.encode("utf-8")
+    message = '{"owner":"josé@ejemplo.com"}'.encode()
     signature = signer.sign(message).hex()
 
     assert verify_ed25519_bytes(public_key, message, signature) is True
@@ -28,8 +29,11 @@ def test_bytes_verification_accepts_the_rfc8032_shared_vector():
     import json
     import pathlib
 
-    vectors = json.loads((pathlib.Path(__file__).resolve().parent.parent / "shared"
-                          / "key_registration_vectors.json").read_text(encoding="utf-8"))
+    vectors = json.loads(
+        (
+            pathlib.Path(__file__).resolve().parent.parent / "shared" / "key_registration_vectors.json"
+        ).read_text(encoding="utf-8")
+    )
     public_key = vectors["rfc8032_test1"]["public_key_hex"]
     for vector in vectors["vectors"]:
         message = bytes.fromhex(vector["expected_message_utf8_hex"])

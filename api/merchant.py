@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from api.security import Principal, require_principal
 from core.merchant_search import CATEGORY_SPECS, search_merchant_offers
 
-
 router = APIRouter()
 
 

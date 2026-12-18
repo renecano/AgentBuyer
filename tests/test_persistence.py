@@ -10,6 +10,7 @@ Qué se prueba:
 - Las transacciones reemplazan a los locks: registrar llaves en paralelo respeta el tope.
 - Fuera de desarrollo, sin DATABASE_URL la API no arranca.
 """
+
 import secrets
 import threading
 
@@ -33,17 +34,33 @@ from tests.storage import key_records
 pytestmark = pytest.mark.usefixtures("service_key")
 
 MANDATE = {
-    "mandate_id": "mnd_persist", "human": {"id": "hum_x", "display_name": "X"}, "agent": {"id": "agt_saturday"},
+    "mandate_id": "mnd_persist",
+    "human": {"id": "hum_x", "display_name": "X"},
+    "agent": {"id": "agt_saturday"},
     "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
-    "constraints": {"max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-                    "allowed_merchants": ["mch_vuelaya"], "max_uses": 3},
+    "constraints": {
+        "max_amount_per_purchase": 150,
+        "allowed_categories": ["travel.flights"],
+        "allowed_merchants": ["mch_vuelaya"],
+        "max_uses": 3,
+    },
 }
 
 
 def attempt(mandate_id: str, cents: int = 12000) -> dict:
-    return {"attempt_id": f"att_{secrets.token_hex(4)}", "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
-            "purchase": {"merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": cents,
-                         "currency": "USD", "description": "Flight BUE-COR", "metadata": {"price_cents": cents}}}
+    return {
+        "attempt_id": f"att_{secrets.token_hex(4)}",
+        "mandate_id": mandate_id,
+        "presented_by_agent": "agt_saturday",
+        "purchase": {
+            "merchant_id": "mch_vuelaya",
+            "category": "travel.flights",
+            "amount_cents": cents,
+            "currency": "USD",
+            "description": "Flight BUE-COR",
+            "metadata": {"price_cents": cents},
+        },
+    }
 
 
 def restart() -> None:
@@ -53,6 +70,7 @@ def restart() -> None:
 
 
 # ── Migraciones ─────────────────────────────────────────────────────────────
+
 
 def test_migrations_build_the_schema_the_code_expects(tmp_path):
     engine = db.build_engine(f"sqlite:///{(tmp_path / 'fresh.db').as_posix()}")
@@ -70,7 +88,8 @@ def test_migrations_downgrade_and_upgrade_cleanly(tmp_path):
     assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
     db.migrate_to_head(engine)
     assert {"owner_keys", "mandates", "mandate_signers", "mandate_periods", "mandate_creation_nonces"} <= set(
-        inspect(engine).get_table_names())
+        inspect(engine).get_table_names()
+    )
     engine.dispose()
 
 
@@ -85,6 +104,7 @@ def test_migrating_twice_is_a_no_op(tmp_path):
 
 
 # ── Sobrevivir a un reinicio ────────────────────────────────────────────────
+
 
 def test_mandates_keys_and_usage_survive_a_restart(monkeypatch):
     with TestClient(app) as client:
@@ -132,7 +152,9 @@ def test_revoked_key_stays_revoked_after_restart(monkeypatch):
         poster = SignedMandatePoster(client, KeyRegistrar(client, monkeypatch))
         poster.create(MANDATE)
         key_id = key_records(TEST_USER_EMAIL)[0]["key_id"]
-        assert client.delete(f"/keys/{key_id}", headers=KeyRegistrar.bearer(TEST_USER_EMAIL)).status_code == 200
+        assert (
+            client.delete(f"/keys/{key_id}", headers=KeyRegistrar.bearer(TEST_USER_EMAIL)).status_code == 200
+        )
 
     restart()
 
@@ -147,7 +169,12 @@ def test_a_revoked_mandate_stays_revoked_after_a_restart(monkeypatch):
     """(7.2: antes se probaba con el seed, que se re-creaba ACTIVO en cada arranque.)"""
     with TestClient(app) as client:
         SignedMandatePoster(client, KeyRegistrar(client, monkeypatch)).create(MANDATE)
-        assert client.post("/mandates/mnd_persist/revoke", headers=KeyRegistrar.bearer(TEST_USER_EMAIL)).status_code == 200
+        assert (
+            client.post(
+                "/mandates/mnd_persist/revoke", headers=KeyRegistrar.bearer(TEST_USER_EMAIL)
+            ).status_code
+            == 200
+        )
     restart()
     with TestClient(app):
         assert get_mandate("mnd_persist")["live_state"]["status"] == "revoked"
@@ -164,13 +191,29 @@ def raw_insert(table, **values):
 
 
 def a_key(**changes) -> dict:
-    return {"key_id": f"key_{secrets.token_hex(16)}", "owner_email": "a@example.com", "public_key": PUB, "alg": "ed25519",
-            "created_at": "2026-11-16T00:00:00+00:00", "revoked_at": None, **changes}
+    return {
+        "key_id": f"key_{secrets.token_hex(16)}",
+        "owner_email": "a@example.com",
+        "public_key": PUB,
+        "alg": "ed25519",
+        "created_at": "2026-11-16T00:00:00+00:00",
+        "revoked_at": None,
+        **changes,
+    }
 
 
 def a_mandate(**changes) -> dict:
-    return {"mandate_id": f"mnd_{secrets.token_hex(4)}", "owner_email": "a@example.com", "document": "{}", "status": "active",
-            "uses_count": 0, "amount_spent_cents": 0, "revoked_at": None, "created_at": "2026-11-16T00:00:00+00:00", **changes}
+    return {
+        "mandate_id": f"mnd_{secrets.token_hex(4)}",
+        "owner_email": "a@example.com",
+        "document": "{}",
+        "status": "active",
+        "uses_count": 0,
+        "amount_spent_cents": 0,
+        "revoked_at": None,
+        "created_at": "2026-11-16T00:00:00+00:00",
+        **changes,
+    }
 
 
 def test_database_rejects_the_same_public_key_for_two_owners_even_bypassing_the_code():
@@ -179,18 +222,32 @@ def test_database_rejects_the_same_public_key_for_two_owners_even_bypassing_the_
         raw_insert(owner_keys, **a_key(owner_email="b@example.com"))
 
 
-@pytest.mark.parametrize("changes", [
-    {"alg": "rsa"}, {"owner_email": "Mixed@Example.com"}, {"owner_email": " a@example.com"}, {"owner_email": ""},
-    {"public_key": "ab" * 31},
-], ids=["alg", "owner-case", "owner-space", "owner-empty", "short-key"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"alg": "rsa"},
+        {"owner_email": "Mixed@Example.com"},
+        {"owner_email": " a@example.com"},
+        {"owner_email": ""},
+        {"public_key": "ab" * 31},
+    ],
+    ids=["alg", "owner-case", "owner-space", "owner-empty", "short-key"],
+)
 def test_database_rejects_malformed_keys(changes):
     with pytest.raises(IntegrityError):
         raw_insert(owner_keys, **a_key(**changes))
 
 
-@pytest.mark.parametrize("changes", [
-    {"status": "approved"}, {"uses_count": -1}, {"amount_spent_cents": -5}, {"owner_email": "Mixed@Example.com"},
-], ids=["status", "uses", "spent", "owner-case"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "approved"},
+        {"uses_count": -1},
+        {"amount_spent_cents": -5},
+        {"owner_email": "Mixed@Example.com"},
+    ],
+    ids=["status", "uses", "spent", "owner-case"],
+)
 def test_database_rejects_invalid_mandate_rows(changes):
     with pytest.raises(IntegrityError):
         raw_insert(mandates, **a_mandate(**changes))
@@ -200,14 +257,32 @@ def test_database_rejects_a_human_signer_without_key_and_a_key_that_does_not_exi
     row = a_mandate()
     raw_insert(mandates, **row)
     with pytest.raises(IntegrityError):
-        raw_insert(mandate_signers, mandate_id=row["mandate_id"], kind="human", key_id=None, signed_at="2026-11-16T00:00:00+00:00")
+        raw_insert(
+            mandate_signers,
+            mandate_id=row["mandate_id"],
+            kind="human",
+            key_id=None,
+            signed_at="2026-11-16T00:00:00+00:00",
+        )
     with pytest.raises(IntegrityError):
-        raw_insert(mandate_signers, mandate_id=row["mandate_id"], kind="human", key_id="key_missing", signed_at="2026-11-16T00:00:00+00:00")
+        raw_insert(
+            mandate_signers,
+            mandate_id=row["mandate_id"],
+            kind="human",
+            key_id="key_missing",
+            signed_at="2026-11-16T00:00:00+00:00",
+        )
     with pytest.raises(IntegrityError):
-        raw_insert(mandate_signers, mandate_id=row["mandate_id"], kind="stranger", signed_at="2026-11-16T00:00:00+00:00")
+        raw_insert(
+            mandate_signers,
+            mandate_id=row["mandate_id"],
+            kind="stranger",
+            signed_at="2026-11-16T00:00:00+00:00",
+        )
 
 
 # ── Transacciones donde había locks ─────────────────────────────────────────
+
 
 def test_concurrent_key_registration_respects_the_active_key_cap():
     """Contar las llaves activas e insertar la nueva es UNA transacción BEGIN
@@ -215,8 +290,13 @@ def test_concurrent_key_registration_respects_the_active_key_cap():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ed25519
 
-    keys = [ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex() for _ in range(25)]
+    keys = [
+        ed25519.Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        .hex()
+        for _ in range(25)
+    ]
     outcomes: list = []
     barrier = threading.Barrier(len(keys))
 
@@ -239,12 +319,12 @@ def test_concurrent_key_registration_respects_the_active_key_cap():
 
 # ── Configuración ───────────────────────────────────────────────────────────
 
+
 def test_without_database_url_the_api_refuses_to_start_outside_dev_mode(monkeypatch):
     restart()
     monkeypatch.delenv("DATABASE_URL")
-    with pytest.raises(db.DatabaseConfigError):
-        with TestClient(app):
-            pass
+    with pytest.raises(db.DatabaseConfigError), TestClient(app):
+        pass
 
 
 def test_dev_mode_uses_a_local_file_outside_version_control(monkeypatch, tmp_path):

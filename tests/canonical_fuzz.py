@@ -15,6 +15,7 @@ produce mandate/canonical.py y el test de Vitest exige que TS dé los mismos byt
 
       python -m tests.canonical_fuzz
 """
+
 import json
 import pathlib
 import random
@@ -26,13 +27,13 @@ CASES = 250
 PATH = pathlib.Path(__file__).resolve().parent.parent / "shared" / "canonical_vectors_fuzz.json"
 
 _ALPHABET = (
-    "abcxyzABC019 _-./"          # ASCII común (incluye '/', que no se escapa)
-    "áéíóúñÑüÜçÇ€"              # acentos y símbolos del BMP
-    "日本"                       # CJK
-    "😀🚀"                      # fuera del BMP (pares de surrogates en UTF-16)
-    "ﬁ"                         # U+FB01: ordena distinto por código vs UTF-16
-    "́ "               # acento combinante, separador de línea
-    "\"\\\n\t\r\b\f\x00\x1f\x7f"  # lo que sí se escapa (y DEL, que no)
+    "abcxyzABC019 _-./"  # ASCII común (incluye '/', que no se escapa)
+    "áéíóúñÑüÜçÇ€"  # acentos y símbolos del BMP
+    "日本"  # CJK
+    "😀🚀"  # fuera del BMP (pares de surrogates en UTF-16)
+    "ﬁ"  # U+FB01: ordena distinto por código vs UTF-16
+    "́ "  # acento combinante, separador de línea
+    '"\\\n\t\r\b\f\x00\x1f\x7f'  # lo que sí se escapa (y DEL, que no)
 )
 
 
@@ -66,13 +67,13 @@ def _number(rng: random.Random):
     if kind == 1:
         return _between(rng, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)
     if kind == 2:
-        return float(_between(rng, -10**6, 10**6))           # entero como float: 150.0
+        return float(_between(rng, -(10**6), 10**6))  # entero como float: 150.0
     if kind == 3:
-        return round(_uniform(rng, 0, 10_000), 2)            # montos: 149.99
+        return round(_uniform(rng, 0, 10_000), 2)  # montos: 149.99
     if kind == 4:
-        return _uniform(rng, -1e15, 1e15)                    # 17 dígitos significativos
+        return _uniform(rng, -1e15, 1e15)  # 17 dígitos significativos
     if kind == 5:
-        return _uniform(rng, -1e-5, 1e-5)                    # pequeños: notación exponencial
+        return _uniform(rng, -1e-5, 1e-5)  # pequeños: notación exponencial
     if kind == 6:
         return _pick(rng, [0.0, -0.0, 0.1, 0.5, 1e-7, 5e-324, 2.5e-10])
     return _uniform(rng, -1, 1) * 10 ** _between(rng, -8, 12)
@@ -103,10 +104,12 @@ def generate() -> dict:
             ensure_ascii=rng.random() < 0.5,
             separators=_pick(rng, [(",", ":"), (", ", ": ")]),
         )
-        cases.append({
-            "input_json": source,
-            "canonical_utf8_hex": canonicalize(json.loads(source)).hex(),
-        })
+        cases.append(
+            {
+                "input_json": source,
+                "canonical_utf8_hex": canonicalize(json.loads(source)).hex(),
+            }
+        )
     return {
         "description": "Corpus aleatorio (semilla fija) generado por tests/canonical_fuzz.py. NO editar a mano.",
         "seed": SEED,

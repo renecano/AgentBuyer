@@ -12,21 +12,22 @@ agente que dice presentarlo, o alterado después de firmar, se rechaza.
 
 En memoria, como el resto del estado efímero: se pierde al reiniciar (Fase 6).
 """
+
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, Optional
+from typing import Any
 
 from mandate.canonical import CanonicalizationError, canonicalize
 from mandate.sign import generate_keypair, verify_ed25519_bytes
 
 AGENT_SIGNATURE_FIELD = "agent_signature"
 
-_registry: Dict[str, Dict[str, str]] = {}
+_registry: dict[str, dict[str, str]] = {}
 _lock = threading.Lock()
 
 
-def get_or_create_agent_keys(agent_id: str) -> Dict[str, str]:
+def get_or_create_agent_keys(agent_id: str) -> dict[str, str]:
     """{"priv", "pub"} del agente (se crea la primera vez)."""
     with _lock:
         if agent_id not in _registry:
@@ -35,7 +36,7 @@ def get_or_create_agent_keys(agent_id: str) -> Dict[str, str]:
         return dict(_registry[agent_id])
 
 
-def agent_public_key(agent_id: Any) -> Optional[str]:
+def agent_public_key(agent_id: Any) -> str | None:
     """Pubkey del agente, o None si el servidor no lo conoce (no se crea aquí)."""
     if not isinstance(agent_id, str):
         return None
@@ -54,7 +55,9 @@ def sign_attempt(agent_id: str, attempt: dict) -> str:
     """Firma Ed25519 (hex) del agente sobre el intento."""
     from cryptography.hazmat.primitives.asymmetric import ed25519
 
-    private = ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(get_or_create_agent_keys(agent_id)["priv"]))
+    private = ed25519.Ed25519PrivateKey.from_private_bytes(
+        bytes.fromhex(get_or_create_agent_keys(agent_id)["priv"])
+    )
     return private.sign(attempt_signing_bytes(attempt)).hex()
 
 

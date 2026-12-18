@@ -1,4 +1,5 @@
 import pytest
+
 from engine.evaluator import evaluate
 
 
@@ -12,9 +13,7 @@ def base_mandate():
             "allowed_categories": ["travel.flights"],
             "allowed_merchants": ["mch_vuelaya"],
             "max_uses": 3,
-            "conditions": [
-                {"type": "price_below", "value_cents": 15000}
-            ]
+            "conditions": [{"type": "price_below", "value_cents": 15000}],
         }
     }
 
@@ -27,7 +26,7 @@ def test_case_a_approve(base_mandate):
         "merchant_id": "mch_vuelaya",
         "amount_cents": 13000,
         "currency": "USD",
-        "metadata": {"price_cents": 13000}
+        "metadata": {"price_cents": 13000},
     }
 
     result = evaluate(base_mandate, live_state, attempt)
@@ -46,7 +45,7 @@ def test_case_b_escalate_amount(base_mandate):
         "merchant_id": "mch_vuelaya",
         "amount_cents": 30000,
         "currency": "USD",
-        "metadata": {"price_cents": 30000}
+        "metadata": {"price_cents": 30000},
     }
 
     result = evaluate(base_mandate, live_state, attempt)
@@ -64,7 +63,7 @@ def test_case_c_escalate_category(base_mandate):
         "merchant_id": "mch_vuelaya",
         "amount_cents": 13000,
         "currency": "USD",
-        "metadata": {"price_cents": 13000}
+        "metadata": {"price_cents": 13000},
     }
 
     result = evaluate(base_mandate, live_state, attempt)
@@ -82,7 +81,7 @@ def test_case_d_escalate_uses_exhausted(base_mandate):
         "merchant_id": "mch_vuelaya",
         "amount_cents": 13000,
         "currency": "USD",
-        "metadata": {"price_cents": 13000}
+        "metadata": {"price_cents": 13000},
     }
 
     result = evaluate(base_mandate, live_state, attempt)
@@ -100,7 +99,7 @@ def test_case_e_escalate_merchant_disallowed(base_mandate):
         "merchant_id": "mch_otro_comercio",
         "amount_cents": 13000,
         "currency": "USD",
-        "metadata": {"price_cents": 13000}
+        "metadata": {"price_cents": 13000},
     }
 
     result = evaluate(base_mandate, live_state, attempt)

@@ -1,5 +1,6 @@
 """Tests de core/merchant_search.py — la API de OpenAI SIEMPRE va mockeada
 (se parcha _call_web_search, la única frontera con la red)."""
+
 import json
 
 import pytest
@@ -8,12 +9,27 @@ from core import merchant_search
 from core.merchant_search import OFFER_KEYS, offer_to_attempt, search_merchant_offers
 
 VALID_OFFERS = [
-    {"merchant": "Despegar", "price": 120.5, "currency": "usd",
-     "details": "BUE->COR directo 08:00", "url": "https://despegar.example/1"},
-    {"merchant": "Kayak", "price": 133.0, "currency": "USD",
-     "details": "BUE->COR 1 escala", "url": "https://kayak.example/2"},
-    {"merchant": "Expedia", "price": "145.25", "currency": "USD",
-     "details": "BUE->COR directo 21:00", "url": "https://expedia.example/3"},
+    {
+        "merchant": "Despegar",
+        "price": 120.5,
+        "currency": "usd",
+        "details": "BUE->COR directo 08:00",
+        "url": "https://despegar.example/1",
+    },
+    {
+        "merchant": "Kayak",
+        "price": 133.0,
+        "currency": "USD",
+        "details": "BUE->COR 1 escala",
+        "url": "https://kayak.example/2",
+    },
+    {
+        "merchant": "Expedia",
+        "price": "145.25",
+        "currency": "USD",
+        "details": "BUE->COR directo 21:00",
+        "url": "https://expedia.example/3",
+    },
 ]
 
 FLIGHT_FIELDS = {"origin": "BUE", "destination": "COR", "departure_date": "2026-09-10"}

@@ -8,6 +8,7 @@ flujo real de prueba de posesión y la verificación de producción.
 Víctima: Marta. Atacante: Mallory, con cuenta y llave propias (lo peor realista: un
 usuario legítimo del sistema intentando actuar por otro).
 """
+
 import copy
 
 import pytest
@@ -16,8 +17,8 @@ from fastapi.testclient import TestClient
 from api.main import app
 from core import mandate_store
 from core.key_challenges import registration_message
-from tests.legacy_signing import generate_keypair, sign_payload
 from tests.conftest import MandateSigner, verify_as_service
+from tests.legacy_signing import generate_keypair, sign_payload
 from tests.storage import mandate_exists, stored_document, tamper_document
 
 # 4.2 (P-03): /verify es la verificación del comercio/agente: credencial `service`.
@@ -51,9 +52,16 @@ def mallory(client, key_registrar) -> MandateSigner:
 
 def purchase(mandate_id: str, attempt_id: str = "att_attack") -> dict:
     return {
-        "attempt_id": attempt_id, "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
-        "purchase": {"merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": 10000,
-                     "currency": "USD", "metadata": {"price_cents": 10000}},
+        "attempt_id": attempt_id,
+        "mandate_id": mandate_id,
+        "presented_by_agent": "agt_saturday",
+        "purchase": {
+            "merchant_id": "mch_vuelaya",
+            "category": "travel.flights",
+            "amount_cents": 10000,
+            "currency": "USD",
+            "metadata": {"price_cents": 10000},
+        },
     }
 
 
@@ -67,6 +75,7 @@ def assert_not_created(response, mandate_id: str, status: int):
 
 
 # ── Sin firma del titular ───────────────────────────────────────────────────
+
 
 def test_sin_firma(client, marta):
     body = marta.body()
@@ -99,6 +108,7 @@ def test_firma_basura(client, marta, garbage):
 
 # ── Firmas y llaves de otra persona ─────────────────────────────────────────
 
+
 def test_firma_de_otro_dueno(client, marta, mallory):
     """Mallory firma un mandato con SU llave y Marta lo presenta: la llave no es de Marta."""
     body = mallory.body()
@@ -127,6 +137,7 @@ def test_public_key_de_mallory_en_el_cuerpo(client, marta, mallory):
 
 # ── Revocación ──────────────────────────────────────────────────────────────
 
+
 def test_llave_revocada_antes_de_crear(client, marta):
     assert marta.client.delete(f"/keys/{marta.key_id}", headers=marta.headers).status_code == 200
     body = marta.body()
@@ -141,6 +152,7 @@ def test_llave_revocada_despues_de_crear(client, marta):
 
 
 # ── Separación de dominio y replay ──────────────────────────────────────────
+
 
 def test_firma_de_register_key_presentada_como_mandato(client, marta):
     """Una firma auténtica de Marta, pero sobre el mensaje de REGISTRO de llave."""
@@ -159,22 +171,28 @@ def test_replay_de_una_creacion(client, marta):
 
 # ── Lo guardado después de firmar ───────────────────────────────────────────
 
-@pytest.mark.parametrize("path, value", [
-    ("constraints.max_amount_per_purchase_cents", 9999900),
-    ("constraints.allowed_merchants", ["mch_mallory"]),
-    ("constraints.off_session_consent", True),
-    ("search_fields.destination", "MIA"),
-    ("expires_at", "2099-01-01T00:00:00Z"),
-    ("agent.id", "agt_mallory"),
-])
+
+@pytest.mark.parametrize(
+    "path, value",
+    [
+        ("constraints.max_amount_per_purchase_cents", 9999900),
+        ("constraints.allowed_merchants", ["mch_mallory"]),
+        ("constraints.off_session_consent", True),
+        ("search_fields.destination", "MIA"),
+        ("expires_at", "2099-01-01T00:00:00Z"),
+        ("agent.id", "agt_mallory"),
+    ],
+)
 def test_campo_alterado_despues_de_firmar(client, marta, path, value):
     body = marta.create(constraints__off_session_consent=False)
+
     def alter(document: dict) -> None:
         target = document
         *parents, leaf = path.split(".")
         for parent in parents:
             target = target[parent]
         target[leaf] = value
+
     tamper_document(body["mandate_id"], alter)
     assert verdict(client, body["mandate_id"]) == "REJECT"
 
@@ -186,6 +204,7 @@ def test_campo_alterado_antes_de_enviar(client, marta):
 
 
 # ── payment_token ───────────────────────────────────────────────────────────
+
 
 def test_payment_token_de_otro_mandato(client, marta):
     victim = marta.create()
@@ -202,8 +221,9 @@ def test_payment_token_enviado_por_el_cliente(client, marta):
 
 
 def test_las_rutas_que_firmaban_por_el_usuario_no_existen(client, marta):
-    assert client.post("/mandates/create", json={"human_id": "hum_x", "max_amount_per_tx": 150},
-                       headers=marta.headers).status_code in (404, 405)
+    assert client.post(
+        "/mandates/create", json={"human_id": "hum_x", "max_amount_per_tx": 150}, headers=marta.headers
+    ).status_code in (404, 405)
 
 
 def test_el_camino_legitimo_sigue_funcionando(client, marta):

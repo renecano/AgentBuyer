@@ -10,17 +10,18 @@ registrable del host, quitando "www." y un sufijo de segundo nivel común (com.a
 co.uk…). "www.despegar.com.ar" → "mch_despegar"; "flights.kayak.com" → "mch_kayak".
 Una URL que no sea http(s) con host no tiene identidad verificable → None.
 """
+
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlparse
 
 _SECOND_LEVEL = {"com", "co", "org", "net", "gob", "gov", "edu", "ac"}
 _LABEL = re.compile(r"^[a-z0-9-]+$")
 
 
-def merchant_id_from_url(url: Any) -> Optional[str]:
+def merchant_id_from_url(url: Any) -> str | None:
     if not isinstance(url, str) or not url.strip():
         return None
     try:

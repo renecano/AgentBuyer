@@ -303,8 +303,8 @@ describe("navigator.storage.persist", () => {
   });
 
   it("si la persona lo niega: 'denied', y la llave se crea igual", async () => {
-    const persist = vi.fn(async () => false);
-    stubStorage({ persist, persisted: vi.fn(async () => false) });
+    const persist = vi.fn(() => Promise.resolve(false));
+    stubStorage({ persist, persisted: vi.fn(() => Promise.resolve(false)) });
 
     const record = await getOrCreateLocalKey(MARTA);
 
@@ -314,22 +314,22 @@ describe("navigator.storage.persist", () => {
   });
 
   it("si la API lanza: 'denied', sin romper nada", async () => {
-    stubStorage({ persist: vi.fn(async () => { throw new Error("boom"); }), persisted: vi.fn(async () => false) });
+    stubStorage({ persist: vi.fn(() => Promise.reject(new Error("boom"))), persisted: vi.fn(() => Promise.resolve(false)) });
     expect(await requestPersistentStorage()).toBe("denied");
     expect((await getOrCreateLocalKey(MARTA)).publicKeyHex).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("si ya es persistente: 'granted' sin volver a pedirlo", async () => {
-    const persist = vi.fn(async () => true);
-    stubStorage({ persist, persisted: vi.fn(async () => true) });
+    const persist = vi.fn(() => Promise.resolve(true));
+    stubStorage({ persist, persisted: vi.fn(() => Promise.resolve(true)) });
 
     expect(await requestPersistentStorage()).toBe("granted");
     expect(persist).not.toHaveBeenCalled();
   });
 
   it("se pide al CREAR la llave, no cada vez que se recupera", async () => {
-    const persist = vi.fn(async () => true);
-    stubStorage({ persist, persisted: vi.fn(async () => false) });
+    const persist = vi.fn(() => Promise.resolve(true));
+    stubStorage({ persist, persisted: vi.fn(() => Promise.resolve(false)) });
 
     await getOrCreateLocalKey(MARTA);
     await getOrCreateLocalKey(MARTA);

@@ -6,10 +6,11 @@ y sus requests) se retiraron con ella. Los mandatos del producto son el document
 firmado por su titular (mandate/mandate_message.py) y el registro {mandate,
 live_state} de core/mandate_store.py.
 """
+
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -26,6 +27,7 @@ class ActorType(str, Enum):
 class EventType(str, Enum):
     """Tipos de evento en MAYÚSCULAS que el trail sigue escribiendo (api/disputes.py).
     Los demás tipos del trail están en audit/log._EVENT_TYPES."""
+
     DISPUTE_FILED = "DISPUTE_FILED"
     DISPUTE_RESOLVED = "DISPUTE_RESOLVED"
 
@@ -39,7 +41,7 @@ class AuditLogEntry(BaseModel):
     event_type: str
     actor_type: str
     actor_id: str
-    mandate_id: Optional[str] = None
-    attempt_id: Optional[str] = None
-    details: Dict[str, Any] = Field(default_factory=dict)
-    signature: Optional[str] = None
+    mandate_id: str | None = None
+    attempt_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    signature: str | None = None

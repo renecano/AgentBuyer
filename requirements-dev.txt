@@ -5,11 +5,19 @@
 # ── Directas ─────────────────────────────────────────────────────────────────
 pytest==9.1.1
 httpx==0.28.1              # requerido por fastapi.testclient
+pytest-cov==7.1.0          # cobertura con umbral (8.2; fail_under en pyproject.toml)
+ruff==0.17.6               # lint + formato (8.2; configuración en pyproject.toml)
+mypy==2.4.1                # tipos, gradual (8.2; configuración en pyproject.toml)
 
 # ── Transitivas ──────────────────────────────────────────────────────────────
-certifi==2026.7.22
+ast_serialize==0.13.1      # de mypy
+certifi==2026.11.20        # 2026.7.22: PYSEC-2026-4320
+coverage==7.18.0           # de pytest-cov
 httpcore==1.0.9
 iniconfig==2.3.0
+librt==0.17.0              # de mypy
+mypy_extensions==1.2.0     # de mypy
 packaging==26.3
+pathspec==1.1.1            # de mypy
 pluggy==1.6.0
 Pygments==2.21.0

@@ -1,5 +1,6 @@
 /**
- * Mensaje que firma el HUMANO al crear un mandato: especificación v1 (paso 3.2).
+ * Mensaje que firma el HUMANO al crear un mandato: especificaciones v1 (paso 3.2) y
+ * v2 (paso 8.3, P-18: + presupuesto mensual firmado y opcional).
  *
  * Gemelo de mandate/mandate_message.py: ambos producen los MISMOS bytes con la
  * canonicalización del 2.0 (lib/canonical.ts). La lista de campos firmados, los
@@ -7,10 +8,10 @@
  * montos están documentados en el docstring del módulo Python; aquí se repiten
  * solo las reglas que afectan a cómo se escribe el código.
  *
- * shared/mandate_signing_vectors.json fija mensaje y firma exactos; este archivo y
- * el de Python se prueban contra ese MISMO archivo.
- *
- * Todavía NO está conectado: el wizard lo usará en el paso 3.4.
+ * shared/mandate_signing_vectors.json (v1) y shared/mandate_signing_vectors_v2.json
+ * (v2) fijan mensaje y firma exactos; este archivo y el de Python se prueban contra
+ * esos MISMOS archivos. El purpose va dentro de los bytes firmados: una firma v1 nunca
+ * verifica como v2 ni al revés. Sin purpose, la entrada habla v1. El wizard firma v2.
  *
  * Reglas de simetría con Python:
  * - El orden de validación es el mismo, así el `field` del error coincide.
@@ -23,6 +24,10 @@
 import { canonicalBytes } from "./canonical";
 
 export const MANDATE_PURPOSE = "agentbuyer:mandate:v1";
+/** 8.3 (P-18): v1 + constraints.monthly_budget → monthly_budget_cents (opcional). */
+export const MANDATE_PURPOSE_V2 = "agentbuyer:mandate:v2";
+export const MANDATE_PURPOSES = [MANDATE_PURPOSE, MANDATE_PURPOSE_V2] as const;
+export type MandatePurpose = (typeof MANDATE_PURPOSES)[number];
 export const SUPPORTED_CURRENCIES: readonly string[] = ["USD"];
 
 const MAX_SAFE_CENTS = BigInt(Number.MAX_SAFE_INTEGER);
@@ -62,9 +67,11 @@ const CONSTRAINT_KEYS = [
   "max_uses", "conditions", "off_session_consent",
 ] as const;
 const REQUIRED_CONSTRAINT_KEYS = CONSTRAINT_KEYS.filter((key) => key !== "conditions");
+/** v2 = v1 + el presupuesto mensual (opcional). */
+const CONSTRAINT_KEYS_V2: readonly string[] = [...CONSTRAINT_KEYS, "monthly_budget"];
 const INPUT_KEYS = [
   "mandate_id", "owner_email", "key_id", "public_key", "agent_id",
-  "constraints", "search_fields", "expires_at", "created_at", "nonce",
+  "constraints", "search_fields", "expires_at", "created_at", "nonce", "purpose",
 ] as const;
 
 // ── Tipos ───────────────────────────────────────────────────────────────────
@@ -80,6 +87,8 @@ export type MandateConstraintsInput = {
   max_uses: number;
   conditions?: { type: "price_below"; value: AmountInput }[] | null;
   off_session_consent: boolean;
+  /** Solo v2, opcional: presupuesto del mes calendario UTC. Sin presupuesto, se omite. */
+  monthly_budget?: AmountInput;
 };
 
 /** Entrada en snake_case: la misma forma que los vectores compartidos y que Python. */
@@ -94,6 +103,8 @@ export type MandateMessageInput = {
   expires_at: string;
   created_at: string;
   nonce: string;
+  /** Versión de la spec; sin ella, v1. */
+  purpose?: MandatePurpose;
 };
 
 export type SignedMandateConstraints = {
@@ -104,10 +115,12 @@ export type SignedMandateConstraints = {
   max_uses: number;
   conditions: { type: "price_below"; value_cents: number }[];
   off_session_consent: boolean;
+  /** Solo v2, y solo si se declaró. */
+  monthly_budget_cents?: number;
 };
 
 export type MandateSigningPayload = {
-  purpose: typeof MANDATE_PURPOSE;
+  purpose: MandatePurpose;
   mandate_id: string;
   owner: string;
   key_id: string;
@@ -120,7 +133,7 @@ export type MandateSigningPayload = {
   nonce: string;
 };
 
-/** El dato no cumple la especificación del mandato firmado v1. */
+/** El dato no cumple la especificación del mandato firmado (v1 o v2). */
 export class MandateMessageError extends Error {
   readonly field: string;
 
@@ -235,13 +248,25 @@ function labelList(value: unknown, field: string): string[] {
   return [...labels].sort();
 }
 
-function conditions(value: unknown): SignedMandateConstraints["conditions"] {
+/** "v1" / "v2", para los mensajes de error (los mismos que en Python). */
+function versionOf(purpose: MandatePurpose): string {
+  return purpose.slice(purpose.lastIndexOf(":") + 1);
+}
+
+function purposeOf(value: unknown): MandatePurpose {
+  if (!(MANDATE_PURPOSES as readonly unknown[]).includes(value)) {
+    throw new MandateMessageError("purpose", `must be one of: ${MANDATE_PURPOSES.join(", ")}.`);
+  }
+  return value as MandatePurpose;
+}
+
+function conditions(value: unknown, version: string): SignedMandateConstraints["conditions"] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new MandateMessageError("constraints.conditions", "must be a list.");
   const byType = new Map<string, { type: "price_below"; value_cents: number }>();
   for (const condition of value) {
     if (!isPlainObject(condition) || condition.type !== "price_below" || Object.keys(condition).sort().join(",") !== "type,value") {
-      throw new MandateMessageError("constraints.conditions", 'v1 only supports {"type": "price_below", "value": amount}.');
+      throw new MandateMessageError("constraints.conditions", `${version} only supports {"type": "price_below", "value": amount}.`);
     }
     if (byType.has(condition.type)) throw new MandateMessageError("constraints.conditions", "each condition type may appear only once.");
     byType.set(condition.type, {
@@ -252,9 +277,11 @@ function conditions(value: unknown): SignedMandateConstraints["conditions"] {
   return [...byType.keys()].sort().map((type) => byType.get(type)!);
 }
 
-function constraints(value: unknown): SignedMandateConstraints {
+function constraints(value: unknown, purpose: MandatePurpose): SignedMandateConstraints {
+  const version = versionOf(purpose);
   if (!isPlainObject(value)) throw new MandateMessageError("constraints", "must be an object.");
-  const unknown = Object.keys(value).filter((key) => !(CONSTRAINT_KEYS as readonly string[]).includes(key)).sort();
+  const allowed: readonly string[] = purpose === MANDATE_PURPOSE_V2 ? CONSTRAINT_KEYS_V2 : CONSTRAINT_KEYS;
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key)).sort();
   if (unknown.length) throw new MandateMessageError("constraints", `unknown field(s) not covered by the signature: ${unknown.join(", ")}.`);
   const missing = REQUIRED_CONSTRAINT_KEYS.filter((key) => !(key in value)).sort();
   if (missing.length) throw new MandateMessageError("constraints", `missing field(s): ${missing.join(", ")}.`);
@@ -265,21 +292,27 @@ function constraints(value: unknown): SignedMandateConstraints {
   }
   const currency = trim(rawCurrency).toUpperCase();
   if (!SUPPORTED_CURRENCIES.includes(currency)) {
-    throw new MandateMessageError("constraints.currency", `v1 supports only ${SUPPORTED_CURRENCIES.join(", ")}.`);
+    throw new MandateMessageError("constraints.currency", `${version} supports only ${SUPPORTED_CURRENCIES.join(", ")}.`);
   }
   if (typeof value.off_session_consent !== "boolean") {
     throw new MandateMessageError("constraints.off_session_consent", "must be true or false.");
   }
 
-  return {
+  const normalized: SignedMandateConstraints = {
     currency,
     max_amount_per_purchase_cents: positiveCents(value.max_amount_per_purchase, "constraints.max_amount_per_purchase"),
     allowed_categories: labelList(value.allowed_categories, "constraints.allowed_categories"),
     allowed_merchants: labelList(value.allowed_merchants, "constraints.allowed_merchants"),
     max_uses: safeInt(value.max_uses, "constraints.max_uses", 1),
-    conditions: conditions(value.conditions),
+    conditions: conditions(value.conditions, version),
     off_session_consent: value.off_session_consent,
   };
+  // v2: presupuesto del mes calendario UTC, opcional. Declararlo vacío (null) no es
+  // "sin presupuesto": es un dato fuera de la spec (para no tenerlo, se omite).
+  if ("monthly_budget" in value) {
+    normalized.monthly_budget_cents = positiveCents(value.monthly_budget, "constraints.monthly_budget");
+  }
+  return normalized;
 }
 
 function searchFields(value: unknown): Record<string, string | number> {
@@ -324,18 +357,19 @@ export function mandateSigningPayload(input: MandateMessageInput): MandateSignin
   const unexpected = Object.keys(input).filter((key) => !(INPUT_KEYS as readonly string[]).includes(key));
   if (unexpected.length) throw new MandateMessageError("input", `unknown field(s): ${unexpected.sort().join(", ")}.`);
 
+  const purpose = purposeOf("purpose" in input ? input.purpose : MANDATE_PURPOSE);
   const createdAt = timestamp(input.created_at, "created_at");
   const expiresAt = timestamp(input.expires_at, "expires_at");
   // Mismo formato fijo: el orden de texto es el orden temporal.
   if (expiresAt <= createdAt) throw new MandateMessageError("expires_at", "must be after created_at.");
   return {
-    purpose: MANDATE_PURPOSE,
+    purpose,
     mandate_id: identifier(input.mandate_id, "mandate_id"),
     owner: owner(input.owner_email),
     key_id: identifier(input.key_id, "key_id"),
     public_key: hex(input.public_key, PUBLIC_KEY, "public_key", "an Ed25519 public key (64 hex)"),
     agent_id: identifier(input.agent_id, "agent_id"),
-    constraints: constraints(input.constraints),
+    constraints: constraints(input.constraints, purpose),
     search_fields: searchFields(input.search_fields),
     expires_at: expiresAt,
     created_at: createdAt,

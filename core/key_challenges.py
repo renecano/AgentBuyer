@@ -15,14 +15,15 @@ llave. Por eso el challenge es corto (120 s), de un solo uso y atado a su dueño
 Memoria: cada challenge cuesta un OTP válido (con rate limit por email), así que
 no hace falta un tope propio; los vencidos se purgan al emitir.
 """
+
 from __future__ import annotations
 
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Dict
 
 from core.owner_keys import normalize_owner_email, validate_public_key
 from mandate.canonical import canonicalize
@@ -41,12 +42,12 @@ REGISTER_KEY_PURPOSE = "agentbuyer:register-key:v1"
 class Challenge:
     challenge_id: str
     owner_email: str
-    nonce: str          # hex, NONCE_BYTES bytes
-    expires_at: float   # epoch en segundos
+    nonce: str  # hex, NONCE_BYTES bytes
+    expires_at: float  # epoch en segundos
 
 
 class ChallengeRejection(str, Enum):
-    UNKNOWN = "unknown"          # nunca emitido (o ya purgado tras vencer)
+    UNKNOWN = "unknown"  # nunca emitido (o ya purgado tras vencer)
     EXPIRED = "expired"
     USED = "used"
     WRONG_OWNER = "wrong_owner"
@@ -68,7 +69,7 @@ class KeyChallengeService:
     def __init__(self, ttl_seconds: int = CHALLENGE_TTL_SECONDS, clock: Callable[[], float] = time.time):
         self.ttl_seconds = ttl_seconds
         self._clock = clock
-        self._entries: Dict[str, _Entry] = {}
+        self._entries: dict[str, _Entry] = {}
         self._lock = threading.Lock()
 
     def issue(self, owner_email: str) -> Challenge:

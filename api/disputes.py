@@ -17,12 +17,13 @@ de ESE mandato (no se puede disputar un cargo ajeno bajo un mandato propio) y la
 evidencia son solo los eventos de ese mandato (antes: el trail de todos). Listar
 disputas muestra a cada uno las suyas; un admin, todas (misma regla que P-04).
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -54,15 +55,21 @@ def _resolve(attempt_id: str, mandate_id: str, evidence: list[dict]) -> dict:
     record = get_mandate(mandate_id)
     if record is None:
         return {
-            "verdict": "MERCHANT_LIABLE_NO_MANDATE", "liable_party": "MERCHANT", "refund_issued": True,
+            "verdict": "MERCHANT_LIABLE_NO_MANDATE",
+            "liable_party": "MERCHANT",
+            "refund_issued": True,
             "explanation": "The merchant processed a payment against a mandate that does not exist in the registry. The cardholder is protected.",
         }
 
     live = record["live_state"]
     approvals = [
-        e for e in evidence
+        e
+        for e in evidence
         if e.get("attempt_id") == attempt_id
-        and (e.get("verdict") == "APPROVE" or e.get("type") in ("purchase_completed", "human_override_approved"))
+        and (
+            e.get("verdict") == "APPROVE"
+            or e.get("type") in ("purchase_completed", "human_override_approved")
+        )
     ]
 
     # Compra ocurrida después de una revocación.
@@ -73,7 +80,9 @@ def _resolve(attempt_id: str, mandate_id: str, evidence: list[dict]) -> dict:
             tx_t = datetime.fromisoformat(approvals[0]["timestamp"])
             if tx_t > rev_t:
                 return {
-                    "verdict": "MERCHANT_LIABLE_POST_REVOCATION", "liable_party": "MERCHANT", "refund_issued": True,
+                    "verdict": "MERCHANT_LIABLE_POST_REVOCATION",
+                    "liable_party": "MERCHANT",
+                    "refund_issued": True,
                     "explanation": f"The merchant accepted the purchase ({approvals[0]['timestamp']}) AFTER the mandate was revoked ({revoked_at}). The cardholder is protected.",
                 }
         except (ValueError, KeyError):
@@ -86,13 +95,17 @@ def _resolve(attempt_id: str, mandate_id: str, evidence: list[dict]) -> dict:
     # resolvía como "compra verificada y aprobada" a cargo del titular.
     if not approvals:
         return {
-            "verdict": "MERCHANT_LIABLE_UNVERIFIED", "liable_party": "MERCHANT", "refund_issued": True,
+            "verdict": "MERCHANT_LIABLE_UNVERIFIED",
+            "liable_party": "MERCHANT",
+            "refund_issued": True,
             "explanation": "There is no approval for this purchase in the auditable trail (it was never verified, was rejected, or was escalated and never approved). The cardholder is protected.",
         }
 
     # Compra válida, verificada y aprobada dentro del mandato.
     return {
-        "verdict": "HUMAN_LIABLE_VALID_MANDATE", "liable_party": "HUMAN", "refund_issued": False,
+        "verdict": "HUMAN_LIABLE_VALID_MANDATE",
+        "liable_party": "HUMAN",
+        "refund_issued": False,
         "explanation": "The ledger's cryptographic evidence confirms the purchase was verified and approved under an active mandate signed by the cardholder. The dispute is dismissed.",
     }
 
@@ -102,18 +115,28 @@ def file_dispute(body: FileDisputeBody, principal: Principal = Depends(require_p
     assert_can_access_mandate(principal, body.mandate_id)
     # El intento debe pertenecer a ESTE mandato: si el trail lo registra bajo otro,
     # disputarlo aquí sería reclamar (y cobrar el reembolso de) un cargo ajeno.
-    foreign = {event.get("mandate_id") for event in get_trail_events()
-               if event.get("attempt_id") == body.attempt_id and event.get("mandate_id") != body.mandate_id}
+    foreign = {
+        event.get("mandate_id")
+        for event in get_trail_events()
+        if event.get("attempt_id") == body.attempt_id and event.get("mandate_id") != body.mandate_id
+    }
     if foreign:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This purchase attempt does not belong to this mandate.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This purchase attempt does not belong to this mandate.",
+        )
 
     dispute_id = f"dsp_{uuid.uuid4().hex[:10]}"
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
 
-    append_entry({
-        "type": "DISPUTE_FILED", "mandate_id": body.mandate_id, "attempt_id": body.attempt_id,
-        "summary": f"Dispute {dispute_id} filed by the cardholder: {body.reason}",
-    })
+    append_entry(
+        {
+            "type": "DISPUTE_FILED",
+            "mandate_id": body.mandate_id,
+            "attempt_id": body.attempt_id,
+            "summary": f"Dispute {dispute_id} filed by the cardholder: {body.reason}",
+        }
+    )
 
     # Evidencia: SOLO los eventos de este mandato (antes: el trail entero, con
     # eventos de otras personas), del más nuevo al más viejo, del ledger con cadena hash.
@@ -121,24 +144,44 @@ def file_dispute(body: FileDisputeBody, principal: Principal = Depends(require_p
     resolution = _resolve(body.attempt_id, body.mandate_id, evidence)
 
     claim = {
-        "dispute_id": dispute_id, "attempt_id": body.attempt_id, "mandate_id": body.mandate_id,
-        "claimant_id": body.claimant_id, "reason": body.reason, "created_at": now,
-        "status": "RESOLVED", "audit_evidence": evidence, **resolution,
+        "dispute_id": dispute_id,
+        "attempt_id": body.attempt_id,
+        "mandate_id": body.mandate_id,
+        "claimant_id": body.claimant_id,
+        "reason": body.reason,
+        "created_at": now,
+        "status": "RESOLVED",
+        "audit_evidence": evidence,
+        **resolution,
     }
     # La disputa resuelta y su evento en el ledger: una sola transacción.
     with write_tx() as connection:
-        connection.execute(insert(DISPUTES).values(
-            dispute_id=dispute_id, mandate_id=body.mandate_id, attempt_id=body.attempt_id,
-            created_at=now, claim=json.dumps(claim, ensure_ascii=False),
-        ))
-        append_entry({
-            "type": "DISPUTE_RESOLVED", "mandate_id": body.mandate_id, "attempt_id": body.attempt_id,
-            "verdict": None,
-            "summary": (
-                f"Dispute {dispute_id} resolved: {resolution['liable_party']} liable"
-                + (" — refund issued to the cardholder." if resolution["refund_issued"] else " — valid charge, no refund.")
-            ),
-        }, connection=connection)
+        connection.execute(
+            insert(DISPUTES).values(
+                dispute_id=dispute_id,
+                mandate_id=body.mandate_id,
+                attempt_id=body.attempt_id,
+                created_at=now,
+                claim=json.dumps(claim, ensure_ascii=False),
+            )
+        )
+        append_entry(
+            {
+                "type": "DISPUTE_RESOLVED",
+                "mandate_id": body.mandate_id,
+                "attempt_id": body.attempt_id,
+                "verdict": None,
+                "summary": (
+                    f"Dispute {dispute_id} resolved: {resolution['liable_party']} liable"
+                    + (
+                        " — refund issued to the cardholder."
+                        if resolution["refund_issued"]
+                        else " — valid charge, no refund."
+                    )
+                ),
+            },
+            connection=connection,
+        )
     return claim
 
 
@@ -146,7 +189,9 @@ def file_dispute(body: FileDisputeBody, principal: Principal = Depends(require_p
 def list_disputes(principal: Principal = Depends(require_principal)) -> list[dict]:
     """Las disputas de los mandatos del usuario; un admin ve todas."""
     with read_tx() as connection:
-        rows = connection.execute(select(DISPUTES.c.mandate_id, DISPUTES.c.claim).order_by(DISPUTES.c.created_at)).all()
+        rows = connection.execute(
+            select(DISPUTES.c.mandate_id, DISPUTES.c.claim).order_by(DISPUTES.c.created_at)
+        ).all()
     if is_admin(principal):
         return [json.loads(row.claim) for row in rows]
     owned = mandate_ids_owned_by(owner_email_for(principal))

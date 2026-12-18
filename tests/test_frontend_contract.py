@@ -11,6 +11,7 @@ registrada con prueba de posesión, POST /mandates). Hasta el 7.2 era el mandato
 semilla que el servidor sellaba al arrancar (P-11: retirado). La búsqueda web SIEMPRE
 va mockeada (sin red).
 """
+
 import json
 from datetime import datetime
 from numbers import Real
@@ -21,35 +22,56 @@ from fastapi.testclient import TestClient
 from api.main import app
 from core import mandate_store, merchant_search
 from core.mandate_store import get_mandate_signer
-from tests.conftest import TEST_USER_EMAIL, KeyRegistrar, MandateSigner, SignedMandatePoster, verify_as_service
+from tests.conftest import (
+    TEST_USER_EMAIL,
+    KeyRegistrar,
+    MandateSigner,
+    SignedMandatePoster,
+    verify_as_service,
+)
 
 # 4.2 (P-03): /verify es la verificación del comercio/agente: credencial `service`.
 pytestmark = pytest.mark.usefixtures("service_key")
 
-SEED_MANDATE_ID = "mnd_marta_001"   # (nombre histórico: ya no es un seed, ver docstring)
+SEED_MANDATE_ID = "mnd_marta_001"  # (nombre histórico: ya no es un seed, ver docstring)
 SEED_AGENT_ID = "agt_saturday"
 CONTRACT_MANDATE = {
     "mandate_id": SEED_MANDATE_ID,
     "human": {"id": "hum_marta", "name": "Test User", "display_name": "Test User"},
     "agent": {"id": SEED_AGENT_ID, "display_name": "Saturday"},
     "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
-    "constraints": {"max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-                    "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
-                    "conditions": [{"type": "price_below", "value": 150}]},
+    "constraints": {
+        "max_amount_per_purchase": 150,
+        "allowed_categories": ["travel.flights"],
+        "allowed_merchants": ["mch_vuelaya"],
+        "max_uses": 3,
+        "conditions": [{"type": "price_below", "value": 150}],
+    },
 }
 VERDICTS = {"APPROVE", "ESCALATE", "REJECT"}
 LIVE_STATUSES = {"active", "revoked", "expired"}
 LIABLE_PARTIES = {"HUMAN", "MERCHANT", "FRAUDSTER", "AGENT"}
 
 WEB_OFFERS = [
-    {"merchant": "VuelaYa", "price": 130.0, "currency": "USD",
-     "details": "BUE-COR directo", "url": "https://vuelaya.example/1"},
-    {"merchant": "VuelaYa", "price": 140.0, "currency": "USD",
-     "details": "BUE-COR 1 escala", "url": "https://vuelaya.example/2"},
+    {
+        "merchant": "VuelaYa",
+        "price": 130.0,
+        "currency": "USD",
+        "details": "BUE-COR directo",
+        "url": "https://vuelaya.example/1",
+    },
+    {
+        "merchant": "VuelaYa",
+        "price": 140.0,
+        "currency": "USD",
+        "details": "BUE-COR 1 escala",
+        "url": "https://vuelaya.example/2",
+    },
 ]
 
 
 # ── Aislamiento ──────────────────────────────────────────────────────────────
+
 
 def _clear_backend_state() -> None:
     # Único punto acoplado a internals del backend: si el refactor cambia dónde
@@ -81,6 +103,7 @@ def web_offers(monkeypatch):
 
 
 # ── Aserciones de forma (espejo de los tipos de frontend/src) ────────────────
+
 
 def _is_number(value) -> bool:
     return isinstance(value, Real) and not isinstance(value, bool)
@@ -148,6 +171,16 @@ def assert_mandate_record(record: dict) -> None:
     assert _is_int(live_state["amount_spent_cents"])
     assert live_state["revoked_at"] is None or _is_iso_timestamp(live_state["revoked_at"])
 
+    # 8.3: lo que pinta "THIS MONTH (UTC)" en Mission Control y la cuenta (App.tsx
+    # `MonthUsage`). Lo traen las lecturas (GET /mandates, /mandates/{id}); el alta no.
+    if "month_usage" in record:
+        usage = record["month_usage"]
+        assert set(usage) == {"month", "uses", "spent_cents"}
+        assert isinstance(usage["month"], str) and len(usage["month"]) == 7 and usage["month"][4] == "-"
+        assert _is_int(usage["uses"]) and _is_int(usage["spent_cents"])
+    budget = constraints.get("monthly_budget_cents")
+    assert budget is None or (_is_int(budget) and budget > 0)
+
 
 def assert_verification(verification: dict) -> None:
     """App.tsx `Verification` + `Check`."""
@@ -205,6 +238,7 @@ def assert_dispute(dispute: dict) -> None:
 
 # ── Helpers de escenario (mismos payloads que envía React) ──────────────────
 
+
 def demo_attempt(attempt_id: str, amount_cents: int, mandate_id: str = SEED_MANDATE_ID) -> dict:
     """Intento como lo presenta el comercio/agente a /verify. Desde el 4.2 React ya no
     llama /verify (antes: demoPurchase() en App.tsx); la demo usa /agent/run con un
@@ -235,10 +269,13 @@ def mandate_creator_payload(signer: MandateSigner, mandate_id: str = "mnd_test_u
 def run_agent(client: TestClient) -> dict:
     """Mismo body que runAgent() en App.tsx."""
     record = client.get(f"/mandates/{SEED_MANDATE_ID}").json()
-    response = client.post("/agent/run", json={
-        "mandate_id": SEED_MANDATE_ID,
-        "search_fields": record["mandate"]["search_fields"],
-    })
+    response = client.post(
+        "/agent/run",
+        json={
+            "mandate_id": SEED_MANDATE_ID,
+            "search_fields": record["mandate"]["search_fields"],
+        },
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -248,16 +285,23 @@ def populate_trail(client: TestClient) -> None:
     verification, purchase_completed, DISPUTE_*, revocation."""
     run = run_agent(client)
     assert verify_as_service(client, demo_attempt("att_contract_escalate", 30000)).status_code == 200
-    assert client.post("/disputes/file", json={
-        "attempt_id": run["attempt_id"],
-        "mandate_id": SEED_MANDATE_ID,
-        "claimant_id": "hum_marta",
-        "reason": "I don't recognize this charge.",
-    }).status_code == 200
+    assert (
+        client.post(
+            "/disputes/file",
+            json={
+                "attempt_id": run["attempt_id"],
+                "mandate_id": SEED_MANDATE_ID,
+                "claimant_id": "hum_marta",
+                "reason": "I don't recognize this charge.",
+            },
+        ).status_code
+        == 200
+    )
     assert client.post(f"/mandates/{SEED_MANDATE_ID}/revoke").status_code == 200
 
 
 # ── GET /mandates/{id} ───────────────────────────────────────────────────────
+
 
 def test_get_mandate_returns_mandate_record(client):
     response = client.get(f"/mandates/{SEED_MANDATE_ID}")
@@ -266,6 +310,7 @@ def test_get_mandate_returns_mandate_record(client):
 
 
 # ── POST /mandates (MandateCreator.tsx:404) ─────────────────────────────────
+
 
 def test_create_mandate_from_mandate_creator_shape(client, key_registrar):
     """Forma ACTUAL (3.4): el wizard FIRMA el mandato con la llave registrada del
@@ -290,7 +335,18 @@ def test_create_mandate_from_mandate_creator_shape(client, key_registrar):
     assert get_mandate_signer(payload["mandate_id"])["kind"] == "human"
     # Se guarda LO FIRMADO: mismas claves que envió el wizard + el token del servidor.
     assert set(stored) == set(payload) | {"payment_token"}
-    for key in ("mandate_id", "human", "agent", "search_fields", "expires_at", "created_at", "nonce", "key_id", "signature"):
+    for key in (
+        "purpose",  # 8.3: el wizard firma v2 y lo declara
+        "mandate_id",
+        "human",
+        "agent",
+        "search_fields",
+        "expires_at",
+        "created_at",
+        "nonce",
+        "key_id",
+        "signature",
+    ):
         assert stored[key] == payload[key], key
     # Los montos firmados (texto) quedan como números para el engine actual.
     assert stored["constraints"]["max_amount_per_purchase_cents"] == 15000
@@ -298,13 +354,23 @@ def test_create_mandate_from_mandate_creator_shape(client, key_registrar):
     assert stored["constraints"]["off_session_consent"] is True
     assert stored["payment_token"]["token_type"] == "SCOPED_VIRTUAL_TOKEN"
     assert stored["payment_token"]["bound_mandate_id"] == payload["mandate_id"]
-    assert stored["payment_token"]["bound_message_hash"] == get_mandate_signer(payload["mandate_id"])["message_hash"]
-    assert record["live_state"] == {"status": "active", "uses_count": 0, "amount_spent_cents": 0, "revoked_at": None}
+    assert (
+        stored["payment_token"]["bound_message_hash"]
+        == get_mandate_signer(payload["mandate_id"])["message_hash"]
+    )
+    assert record["live_state"] == {
+        "status": "active",
+        "uses_count": 0,
+        "amount_spent_cents": 0,
+        "revoked_at": None,
+    }
 
     # El id del cliente es el que usa Mission Control a continuación (GET /mandates/{id}).
     follow_up = client.get(f"/mandates/{payload['mandate_id']}")
     assert follow_up.status_code == 200
     assert_mandate_record(follow_up.json())
+    assert payload["purpose"] == "agentbuyer:mandate:v2"
+    assert follow_up.json()["month_usage"]["spent_cents"] == 0
 
     # Un id repetido es un error no-ok con `detail` (React muestra "El sistema respondió 409").
     duplicate = client.post("/mandates", json=payload)
@@ -319,8 +385,13 @@ def test_create_mandate_from_mandate_creator_shape(client, key_registrar):
 # del comercio fuera del mandato: la oferta cabe en el precio, pero el titular solo
 # autorizó a VuelaYa, así que el guardián le pregunta antes de comprar.
 OFF_MANDATE_OFFERS = [
-    {"merchant": "Despegar", "price": 120.0, "currency": "USD",
-     "details": "BUE-COR directo", "url": "https://despegar.example/1"},
+    {
+        "merchant": "Despegar",
+        "price": 120.0,
+        "currency": "USD",
+        "details": "BUE-COR directo",
+        "url": "https://despegar.example/1",
+    },
 ]
 
 
@@ -359,6 +430,7 @@ def test_approve_escalation_shape(client, monkeypatch, decision, expected_verdic
 
 # ── POST /agent/run ──────────────────────────────────────────────────────────
 
+
 def test_agent_run_with_offers_shape(client, web_offers):
     run = run_agent(client)
 
@@ -389,6 +461,7 @@ def test_agent_run_without_offers_shape(client):
 
 # ── POST /verify (4.2: identidad service; React lee esta forma vía /agent/run) ─
 
+
 @pytest.mark.parametrize(
     "attempt, expected_verdict",
     [
@@ -408,6 +481,7 @@ def test_verify_returns_verification_shape(client, attempt, expected_verdict):
 
 # ── POST /mandates/{id}/revoke (P-17: /reset se retiró en el 7.2) ─────────────
 
+
 def test_revoke_returns_mandate_record(client):
     response = client.post(f"/mandates/{SEED_MANDATE_ID}/revoke")
     assert response.status_code == 200
@@ -415,6 +489,7 @@ def test_revoke_returns_mandate_record(client):
 
 
 # ── GET /audit y /audit/{id} ─────────────────────────────────────────────────
+
 
 def test_audit_trail_shape(client, web_offers):
     populate_trail(client)
@@ -437,11 +512,15 @@ def test_mandate_audit_trail_shape(client, web_offers):
 
 # ── 4.1: las llamadas de React van con el token de la sesión ────────────────
 
-@pytest.mark.parametrize("method, path, body", [
-    ("POST", "/agent/run", {"mandate_id": SEED_MANDATE_ID}),
-    ("GET", "/audit", None),
-    ("POST", "/disputes/file", {"attempt_id": "att_x", "mandate_id": SEED_MANDATE_ID}),
-])
+
+@pytest.mark.parametrize(
+    "method, path, body",
+    [
+        ("POST", "/agent/run", {"mandate_id": SEED_MANDATE_ID}),
+        ("GET", "/audit", None),
+        ("POST", "/disputes/file", {"attempt_id": "att_x", "mandate_id": SEED_MANDATE_ID}),
+    ],
+)
 def test_react_routes_require_the_session_token(client, method, path, body):
     """Cambio deliberado de contrato (4.1): /agent/run, GET /audit y /disputes/file
     eran anónimas; ahora exigen el token que React ya envía en todas sus llamadas
@@ -452,24 +531,31 @@ def test_react_routes_require_the_session_token(client, method, path, body):
 
 # ── POST /disputes/file ──────────────────────────────────────────────────────
 
+
 def test_dispute_on_completed_purchase_shape(client, web_offers):
     run = run_agent(client)
-    response = client.post("/disputes/file", json={
-        "attempt_id": run["attempt_id"],
-        "mandate_id": SEED_MANDATE_ID,
-        "claimant_id": "hum_marta",
-        "reason": "I don't recognize this charge.",
-    })
+    response = client.post(
+        "/disputes/file",
+        json={
+            "attempt_id": run["attempt_id"],
+            "mandate_id": SEED_MANDATE_ID,
+            "claimant_id": "hum_marta",
+            "reason": "I don't recognize this charge.",
+        },
+    )
     assert response.status_code == 200
     assert_dispute(response.json())
 
 
 def test_dispute_on_unknown_attempt_shape(client):
-    response = client.post("/disputes/file", json={
-        "attempt_id": "att_contract_unknown",
-        "mandate_id": SEED_MANDATE_ID,
-        "claimant_id": "hum_marta",
-        "reason": "I don't recognize this charge.",
-    })
+    response = client.post(
+        "/disputes/file",
+        json={
+            "attempt_id": "att_contract_unknown",
+            "mandate_id": SEED_MANDATE_ID,
+            "claimant_id": "hum_marta",
+            "reason": "I don't recognize this charge.",
+        },
+    )
     assert response.status_code == 200
     assert_dispute(response.json())

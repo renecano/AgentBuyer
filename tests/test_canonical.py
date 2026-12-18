@@ -6,6 +6,7 @@ Lee los MISMOS archivos que frontend/src/lib/canonical.test.ts:
   sea exactamente lo que produce hoy la implementación Python (y TS debe coincidir).
 Si alguien cambia la canonicalización de un lado, el test de ESE lado falla.
 """
+
 import json
 import math
 import pathlib
@@ -51,6 +52,7 @@ def test_fuzz_corpus_matches_the_current_python_implementation():
 
 # ── Casos que solo existen en Python (no representables como texto JSON) ────
 
+
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=["nan", "inf", "-inf"])
 def test_non_finite_floats_are_rejected(value):
     with pytest.raises(CanonicalizationError):
@@ -93,4 +95,4 @@ def test_differs_from_the_legacy_signature_canonical_json_on_purpose():
 
     payload = {"amount": 150.0, "city": "Córdoba"}
     assert legacy(payload) == b'{"amount":150.0,"city":"C\\u00f3rdoba"}'
-    assert canonicalize(payload) == '{"amount":150,"city":"Córdoba"}'.encode("utf-8")
+    assert canonicalize(payload) == '{"amount":150,"city":"Córdoba"}'.encode()

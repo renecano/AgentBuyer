@@ -14,7 +14,6 @@ from api.security import Principal, is_admin, owner_email_for, require_mandate_a
 from audit.log import get_trail_for
 from core.mandate_store import mandate_ids_owned_by
 
-
 router = APIRouter()
 
 

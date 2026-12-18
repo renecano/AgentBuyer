@@ -30,9 +30,10 @@ Todavía NO está conectado a ninguna firma: mandate/sign.py y audit/log.py sigu
 usando su canonical_json. El paso 3 conectará ESTE módulo a la firma de mandatos
 (no al hash del ledger, que admite valores que aquí se rechazan).
 """
+
 import math
 from decimal import Decimal
-from typing import Any, List
+from typing import Any
 
 MAX_SAFE_INTEGER = 2**53 - 1
 
@@ -58,12 +59,12 @@ def canonicalize(value: Any) -> bytes:
 
 def canonicalize_text(value: Any) -> str:
     """Texto canónico de `value` (mismo contenido que canonicalize, sin codificar)."""
-    out: List[str] = []
+    out: list[str] = []
     _write(value, out)
     return "".join(out)
 
 
-def _write(value: Any, out: List[str]) -> None:
+def _write(value: Any, out: list[str]) -> None:
     # bool antes que int: en Python, True es un int.
     if value is None:
         out.append("null")
@@ -144,6 +145,8 @@ def _number(value: float) -> str:
     # repr() da los dígitos MÍNIMOS que reconstruyen el float (igual criterio que JS);
     # solo cambia el formato, que se rearma según las reglas de ECMAScript.
     sign, digit_tuple, exponent = Decimal(repr(value)).as_tuple()
+    if not isinstance(exponent, int):  # 'n'/'N'/'F': imposible tras isfinite, pero fail-closed
+        raise CanonicalizationError(f"Number is not finite: {value!r}.")
     digits = "".join(map(str, digit_tuple)).rstrip("0")
     exponent += len("".join(map(str, digit_tuple))) - len(digits)
     k = len(digits)

@@ -8,6 +8,7 @@ local sin SMTP). Ni siquiera si el envío falla: en ese caso se invalida y se
 responde 503. Una verificación exitosa emite un access token (JWT) cuyo sub es el
 email verificado; ningún endpoint lo exige todavía (ver api/security.py).
 """
+
 from __future__ import annotations
 
 import re
@@ -51,7 +52,9 @@ def send_verification_email(email: str, code: str, ttl_seconds: int) -> bool:
 def _normalize_email(raw: str) -> str:
     email = raw.strip().lower()
     if not _EMAIL_PATTERN.fullmatch(email):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid email address.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid email address."
+        )
     return email
 
 
@@ -119,4 +122,6 @@ def auth_email_check(payload: EmailCheckRequest):
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many failed attempts. Request a new verification code.",
         )
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect or expired Email OTP code.")
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect or expired Email OTP code."
+    )

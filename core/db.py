@@ -15,13 +15,14 @@ Detalle de pysqlite: el driver abre transacciones por su cuenta; se apaga
 (isolation_level=None) y el BEGIN lo emite el listener "begin" de abajo. Es la
 receta documentada por SQLAlchemy para controlar el modo de BEGIN en SQLite.
 """
+
 from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
 
 from sqlalchemy import Connection, Engine, create_engine, event
 
@@ -80,7 +81,7 @@ def build_engine(url: str) -> Engine:
     return engine
 
 
-_engine: Optional[Engine] = None
+_engine: Engine | None = None
 _engine_lock = threading.Lock()
 
 
@@ -115,7 +116,7 @@ def dispose() -> None:
         _engine = None
 
 
-def alembic_config(connection: Optional[Connection] = None):
+def alembic_config(connection: Connection | None = None):
     from alembic.config import Config
 
     config = Config()
@@ -148,7 +149,7 @@ def read_tx() -> Iterator[Connection]:
 
 
 @contextmanager
-def write_tx_or(connection: Optional[Connection] = None) -> Iterator[Connection]:
+def write_tx_or(connection: Connection | None = None) -> Iterator[Connection]:
     """Usa la transacción del llamador si la hay; si no, abre una de escritura.
     Permite que varias escrituras (decisión + compra + evento del ledger) sean UNA."""
     if connection is not None:

@@ -11,12 +11,12 @@ Semántica de errores (no se confunden):
 De los endpoints que consume React, hoy solo POST /mandates exige credencial:
 crear un mandato necesita una persona, porque quien lo crea queda como su dueño.
 """
+
 from __future__ import annotations
 
 import hmac
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
@@ -66,7 +66,7 @@ def require_principal(
     return Principal(subject=claims["sub"], role=claims["role"])
 
 
-def owner_email_for(principal: Optional[Principal]) -> Optional[str]:
+def owner_email_for(principal: Principal | None) -> str | None:
     """Propiedad: email que queda como DUEÑO de un recurso creado por `principal`.
     Solo humanos autenticados (user/admin) son dueños; sin principal o con un
     servicio, no hay dueño (None).
@@ -175,7 +175,11 @@ def assert_can_access_mandate(principal: Principal, mandate_id: str) -> None:
     owner = get_mandate_owner(mandate_id)
     # El 403 revela que el mandato existe. Es aceptable: los ids los genera el
     # cliente y ya se distinguen hoy (404) sin credencial alguna.
-    if owner is None or principal.role not in (ROLE_USER, ROLE_ADMIN) or owner != principal.subject.strip().lower():
+    if (
+        owner is None
+        or principal.role not in (ROLE_USER, ROLE_ADMIN)
+        or owner != principal.subject.strip().lower()
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This mandate belongs to another account.",

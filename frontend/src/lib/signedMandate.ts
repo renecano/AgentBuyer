@@ -2,7 +2,8 @@
  * El humano firma su mandato con la llave del dispositivo (paso 3.4).
  *
  * El wizard arma un borrador con lo que la persona eligió; aquí se convierte en el
- * mensaje de la spec v1 (lib/mandateMessage.ts), se firma con la llave Ed25519 NO
+ * mensaje de la spec v2 (lib/mandateMessage.ts; 8.3, P-18: v1 + presupuesto mensual
+ * opcional), se firma con la llave Ed25519 NO
  * extraíble del keystore (signCanonical) y se envía a POST /mandates en el formato
  * firmado que el backend verifica desde el 3.3.
  *
@@ -18,12 +19,14 @@
 import { ApiError, request } from "./api";
 import { getLocalKey, normalizeEmail, type LocalKeyRecord } from "./keystore";
 import {
+  MANDATE_PURPOSE_V2,
   MandateMessageError,
   mandateSigningPayload,
   newMandateNonce,
   toSignedTimestamp,
   type MandateConstraintsInput,
   type MandateMessageInput,
+  type MandatePurpose,
   type MandateSigningPayload,
 } from "./mandateMessage";
 import { signCanonical } from "./signing";
@@ -42,6 +45,8 @@ export type MandateDraft = {
 
 /** Cuerpo de POST /mandates en formato firmado (3.2/3.3). Nada fuera de la spec. */
 export type SignedMandateBody = {
+  /** Versión de la spec que se firmó (8.3): el wizard firma v2. */
+  purpose: MandatePurpose;
   mandate_id: string;
   human: Record<string, string>;
   agent: { id: string; display_name?: string };
@@ -161,6 +166,7 @@ export async function signMandateDraft(
     throw new MandateFieldError("expires_at", "The permission must be valid until a future date.");
   }
   const input: MandateMessageInput = {
+    purpose: MANDATE_PURPOSE_V2,
     mandate_id: draft.mandateId,
     owner_email: normalizeEmail(ownerEmail),
     key_id: key.keyId,
@@ -183,6 +189,7 @@ export async function signMandateDraft(
   return {
     payload,
     body: {
+      purpose: payload.purpose,
       mandate_id: payload.mandate_id,
       human: draft.human,
       agent: draft.agent,

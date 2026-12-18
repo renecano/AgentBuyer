@@ -4,6 +4,7 @@ El producto ya no firma ni verifica payloads JSON con una llave suelta (eso era 
 línea estricta y el seed). Algunos tests necesitan FABRICAR una firma así —válida con
 su propia llave— para probar que el sistema no la acepta como firma del titular.
 """
+
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from mandate.sign import canonical_json, generate_keypair

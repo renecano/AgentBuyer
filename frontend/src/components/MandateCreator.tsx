@@ -1,7 +1,8 @@
 import { FormEvent, useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Saturday, { type SaturdayExpression } from "./Saturday";
-import { ApiError, request } from "../lib/api";
+import { ApiError } from "../lib/api";
+import { useLatest } from "../lib/useLatest";
 import { LoginRateLimitedError, type AccessToken, type EmailLoginStart } from "../lib/authApi";
 import { useAuth } from "../lib/AuthProvider";
 import DeviceKeyCard, { type DeviceKeyStatus } from "./DeviceKeyCard";
@@ -202,6 +203,7 @@ const FIELD_LABELS: Record<string, string> = {
   "constraints.allowed_categories": "Category",
   "constraints.allowed_merchants": "Merchant",
   "constraints.currency": "Currency",
+  "constraints.monthly_budget": "Monthly budget",
   expires_at: "Valid until",
   mandate_id: "Your name",
 };
@@ -216,7 +218,7 @@ function fieldErrorMessage(error: MandateFieldError): string {
 function withTimeout<T>(promise: Promise<T>, milliseconds = 8000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error("The request took too long. You can continue manually.")), milliseconds);
-    promise.then((value) => { window.clearTimeout(timer); resolve(value); }, (reason) => { window.clearTimeout(timer); reject(reason); });
+    promise.then((value) => { window.clearTimeout(timer); resolve(value); }, (reason: unknown) => { window.clearTimeout(timer); reject(reason instanceof Error ? reason : new Error(String(reason))); });
   });
 }
 
@@ -232,6 +234,8 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
   const [merchant, setMerchant] = useState("mch_vuelaya");
   const [maxUses, setMaxUses] = useState("3");
   const [priceBelow, setPriceBelow] = useState("150");
+  // 8.3 (P-18): presupuesto mensual firmado y OPCIONAL (vacío = sin presupuesto).
+  const [monthlyBudget, setMonthlyBudget] = useState("");
   const [validUntil, setValidUntil] = useState(endOfMonth());
   // Consentimiento firmado (D-16): sin él, cada compra espera la aprobación de la persona.
   const [offSessionConsent, setOffSessionConsent] = useState(true);
@@ -310,21 +314,27 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
     }
   }, [validUntil]);
   const summary = useMemo(
-    () => `Saturday will be able to buy ${selectedCategory.toLowerCase()} at ${selectedMerchant}, up to $${maxAmount || "—"} per purchase, at most ${maxUses || "—"} times, only if the price drops below $${priceBelow || "—"}${expiryText ? `, valid until ${expiryText}.` : "."} ${offSessionConsent ? "It can buy within these limits without asking you first." : "Every purchase will wait for your approval."}${session ? ` Authorized by ${session.email}.` : ""}`,
-    [maxAmount, maxUses, priceBelow, selectedCategory, selectedMerchant, expiryText, offSessionConsent, session],
+    () => `Saturday will be able to buy ${selectedCategory.toLowerCase()} at ${selectedMerchant}, up to $${maxAmount || "—"} per purchase, at most ${maxUses || "—"} times, only if the price drops below $${priceBelow || "—"}${monthlyBudget.trim() ? `, spending at most $${monthlyBudget.trim()} per calendar month (UTC)` : ", with no monthly budget"}${expiryText ? `, valid until ${expiryText}.` : "."} ${offSessionConsent ? "It can buy within these limits without asking you first." : "Every purchase will wait for your approval."}${session ? ` Authorized by ${session.email}.` : ""}`,
+    [maxAmount, maxUses, priceBelow, monthlyBudget, selectedCategory, selectedMerchant, expiryText, offSessionConsent, session],
   );
 
   // Si la sesión se cae (expiró o el backend devolvió 401), el wizard vuelve al
   // paso de login con el estado del código limpio: quedarse en "Confirmar" con
   // un botón que ya no puede autorizar sería exactamente la sorpresa a evitar.
-  useEffect(() => {
-    if (isAuthenticated || sessionNotice === null) return;
-    setCurrentStep(1);
-    setCodeSent(false);
-    setCodeDemo(null);
-    setLoginCode("");
-    setLoginError(null);
-  }, [isAuthenticated, sessionNotice]);
+  // 8.2: se ajusta durante el render al detectar la caída (no en un efecto, que
+  // pintaría un frame con el paso viejo y dispararía un segundo render en cascada).
+  const sessionDrop = !isAuthenticated ? sessionNotice : null;
+  const [handledSessionDrop, setHandledSessionDrop] = useState<string | null>(null);
+  if (handledSessionDrop !== sessionDrop) {
+    setHandledSessionDrop(sessionDrop);
+    if (sessionDrop !== null) {
+      setCurrentStep(1);
+      setCodeSent(false);
+      setCodeDemo(null);
+      setLoginCode("");
+      setLoginError(null);
+    }
+  }
 
   // Cuenta regresiva del cooldown del 429 (Retry-After).
   useEffect(() => {
@@ -449,6 +459,14 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
       setCurrentStep(2);
       return false;
     }
+    // Presupuesto mensual (opcional): vacío = sin presupuesto; si se escribe, debe ser > 0.
+    // El formato exacto (2 decimales como máximo) lo valida la spec al firmar.
+    const budgetText = monthlyBudget.trim();
+    if (budgetText && !(Number(budgetText) > 0)) {
+      setError("The monthly budget must be a number greater than zero, or empty for no monthly budget.");
+      setCurrentStep(2);
+      return false;
+    }
 
     if (category === "travel.flights" && (!demoValues.origin.trim() || !demoValues.destination.trim() || !demoValues.date)) {
       setError("Fill in origin, destination, and departure date to search for flights.");
@@ -504,6 +522,8 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
         max_uses: uses,
         conditions: [{ type: "price_below", value: demoValues.price.trim() }],
         off_session_consent: offSessionConsent,
+        // Solo si la persona lo eligió: sin presupuesto, la clave no viaja ni se firma.
+        ...(budgetText ? { monthly_budget: budgetText } : {}),
       },
       validUntil,
     };
@@ -691,17 +711,17 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
   // P-17: "START DEMO" desde Mission Control vuelve aquí para que el acto 1 emita y
   // firme un mandato NUEVO (ya no hay "reset" de un mandato usado). Arranca una vez.
   const autoStartedDemo = useRef(false);
+  const latestRunWizardDemo = useLatest(runWizardDemo);
+  const latestOnAutoStartConsumed = useLatest(onAutoStartDemoConsumed);
   useEffect(() => {
     if (!autoStartDemo || autoStartedDemo.current) return;
     autoStartedDemo.current = true;
-    onAutoStartDemoConsumed?.();
-    void runWizardDemo();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al montar con la señal
-  }, [autoStartDemo]);
+    latestOnAutoStartConsumed.current?.();
+    void latestRunWizardDemo.current();
+  }, [autoStartDemo, latestOnAutoStartConsumed, latestRunWizardDemo]);
 
   // 7.3: el listener usa la versión más reciente del handler (ref), no la de su registro.
-  const advanceWizardDemoRef = useRef(advanceWizardDemo);
-  advanceWizardDemoRef.current = advanceWizardDemo;
+  const advanceWizardDemoRef = useLatest(advanceWizardDemo);
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (wizardDemoStage === "paused" && (event.key === " " || event.key === "ArrowRight")) {
@@ -711,19 +731,22 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [wizardDemoStage]);
+  }, [wizardDemoStage, advanceWizardDemoRef]);
 
+  // La etiqueta de la demo aparece en cada cambio de etapa (ajuste durante el render)
+  // y se oculta sola a los 4,5 s (el efecto solo programa el temporizador).
+  const [labelStage, setLabelStage] = useState(wizardDemoStage);
+  if (labelStage !== wizardDemoStage) {
+    setLabelStage(wizardDemoStage);
+    setShowWizardDemoLabel(wizardDemoStage !== "idle" && wizardDemoStage !== "error");
+  }
   useEffect(() => {
-    if (wizardDemoStage === "idle" || wizardDemoStage === "error") {
-      setShowWizardDemoLabel(false);
-      return;
-    }
-    setShowWizardDemoLabel(true);
+    if (!showWizardDemoLabel) return undefined;
     // Esperar el código es una acción de la persona: la etiqueta no se oculta.
-    if (wizardDemoStage === "awaiting_code" || wizardDemoStage === "awaiting_device") return;
+    if (wizardDemoStage === "awaiting_code" || wizardDemoStage === "awaiting_device") return undefined;
     const timer = window.setTimeout(() => setShowWizardDemoLabel(false), 4500);
     return () => window.clearTimeout(timer);
-  }, [wizardDemoStage]);
+  }, [showWizardDemoLabel, wizardDemoStage]);
 
   useEffect(() => () => {
     clearWizardDemoPause();
@@ -763,7 +786,7 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
         {/* noValidate: hay inputs required en pasos ocultos (display:none); la
             validación nativa bloqueaba el submit sin poder mostrar su burbuja.
             La validación real vive en createMandate, con errores visibles. */}
-        <form className="mandate-form" onSubmit={createMandate} noValidate>
+        <form className="mandate-form" onSubmit={(event) => void createMandate(event)} noValidate>
           <div className="form-heading"><p className="panel-eyebrow">NEW PERMISSION</p><h2>Give Saturday clear instructions</h2></div>
           <div className="wizard-progress" aria-label={`Step ${currentStep} of ${WIZARD_STEPS}`}>
             <span className={currentStep === 1 ? "is-current" : currentStep > 1 ? "is-complete" : ""}>1. Verify it's you</span>
@@ -784,6 +807,7 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
               <label>Until when is this permission valid?<CalendarDatePicker value={validUntil} onChange={setValidUntil} ariaLabel="Pick how long the permission is valid" /></label>
             </div>
             <label>Any price condition?<div className="price-condition"><span>Only if the price drops below USD $</span><input value={priceBelow} onChange={(event) => setPriceBelow(event.target.value)} inputMode="decimal" placeholder="150" required /></div></label>
+            <label>Monthly budget (optional)<div className="money-field"><span>USD $</span><input value={monthlyBudget} onChange={(event) => setMonthlyBudget(event.target.value)} inputMode="decimal" placeholder="No monthly budget" aria-label="Monthly budget in USD (optional)" /></div><small className="field-hint">The most Saturday can spend per calendar month (UTC). A purchase that would go over it waits for your approval. Leave it empty for no monthly budget.</small></label>
             <label className="consent-option">
               <input type="checkbox" checked={offSessionConsent} onChange={(event) => setOffSessionConsent(event.target.checked)} />
               <span>Saturday can buy within these limits without asking me first.<small className="field-hint">{offSessionConsent ? "Purchases that meet every limit go through on their own." : "Every purchase will wait for your approval, even within the limits."}</small></span>

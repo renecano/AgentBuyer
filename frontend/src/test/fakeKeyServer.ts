@@ -188,7 +188,7 @@ export class FakeKeyServer {
       owner: this.owner,
       public_key: publicKey,
     });
-    let valid = false;
+    let valid: boolean;
     try {
       const verifier = await crypto.subtle.importKey("raw", hexToBytes(publicKey), { name: "Ed25519" }, false, ["verify"]);
       valid = /^[0-9a-f]{128}$/.test(body.signature)

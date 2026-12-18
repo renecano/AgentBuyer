@@ -4,9 +4,9 @@
  * Hermético: fetch simulado, IndexedDB en memoria, WebCrypto nativo de Node.
  */
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { FakeKeyServer, RESEND_COOLDOWN_SECONDS, randomPublicKeyHex } from "../test/fakeKeyServer";
-import { setTokenGetter, setUnauthorizedHandler } from "./api";
+import { type ApiError, setTokenGetter, setUnauthorizedHandler } from "./api";
 import {
   EnrollmentProtocolError,
   MAX_ACTIVE_KEYS_PER_OWNER,
@@ -27,7 +27,7 @@ import { UNSUPPORTED_BROWSER_MESSAGE, UnsupportedBrowserError, getLocalKey, getO
 const MARTA = "marta@example.com";
 
 let server: FakeKeyServer;
-let onUnauthorized: ReturnType<typeof vi.fn>;
+let onUnauthorized: Mock<(error: ApiError) => void>;
 let releaseToken: () => void;
 let releaseUnauthorized: () => void;
 
@@ -38,7 +38,7 @@ beforeEach(() => {
   // Sesión iniciada (como la deja AuthProvider): las peticiones llevan token y un
   // 401 de una petición autenticada cerraría la sesión.
   releaseToken = setTokenGetter(() => "header.payload.signature");
-  onUnauthorized = vi.fn();
+  onUnauthorized = vi.fn<(error: ApiError) => void>();
   releaseUnauthorized = setUnauthorizedHandler(onUnauthorized);
 });
 

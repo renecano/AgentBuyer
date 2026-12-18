@@ -17,6 +17,7 @@ Códigos de POST /keys (el criterio: quién tiene que hacer qué para arreglarlo
          o tope de llaves activas                    → revocar/usar otra llave
 Nunca 401 por un fallo de la prueba: el frontend cierra la sesión ante un 401.
 """
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
@@ -31,8 +32,8 @@ from core.key_challenges import (
     KeyChallengeService,
     verify_proof_of_possession,
 )
-from core.notifications import OTP_PURPOSE_REGISTER_KEY, enviar_token_otp
 from core.mandate_store import count_mandates_signed_with
+from core.notifications import OTP_PURPOSE_REGISTER_KEY, enviar_token_otp
 from core.owner_keys import (
     InvalidPublicKey,
     KeyConflict,
@@ -98,13 +99,18 @@ def register_public_key(payload: RegisterKeyRequest, principal: Principal = Depe
     owner = _owner(principal)
     try:
         public_key = verify_proof_of_possession(
-            challenge_service, owner, payload.public_key, payload.challenge_id, payload.signature,
+            challenge_service,
+            owner,
+            payload.public_key,
+            payload.challenge_id,
+            payload.signature,
         )
     except InvalidPublicKey as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)) from None
     except ChallengeRejected as rejected:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=_CHALLENGE_REJECTION_DETAIL[rejected.reason],
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_CHALLENGE_REJECTION_DETAIL[rejected.reason],
         ) from None
     except InvalidProofSignature:
         raise HTTPException(
@@ -128,6 +134,7 @@ def list_public_keys(principal: Principal = Depends(require_principal)):
 
 # ── Prueba de posesión: step-up OTP + challenge (sub-paso 2.3) ──────────────
 
+
 class ChallengeRequest(BaseModel):
     # El OTP de step-up recibido en el correo del dueño del token.
     code: str
@@ -135,7 +142,9 @@ class ChallengeRequest(BaseModel):
 
 def send_step_up_email(email: str, code: str, ttl_seconds: int) -> bool:
     """True solo si el correo se entregó de verdad al servidor SMTP."""
-    result = enviar_token_otp(email, code, minutos_validez=max(1, ttl_seconds // 60), proposito=OTP_PURPOSE_REGISTER_KEY)
+    result = enviar_token_otp(
+        email, code, minutos_validez=max(1, ttl_seconds // 60), proposito=OTP_PURPOSE_REGISTER_KEY
+    )
     return result.get("sent_via") == "smtp"
 
 
@@ -218,6 +227,7 @@ def issue_key_challenge(payload: ChallengeRequest, principal: Principal = Depend
 
 # ── Revocación (sub-paso 2.4) ───────────────────────────────────────────────
 
+
 @router.delete("/keys/{key_id}")
 def revoke_public_key(key_id: str, principal: Principal = Depends(require_principal)):
     """Revoca una llave PROPIA (p. ej. la de un navegador cuyos datos se borraron).
@@ -231,10 +241,15 @@ def revoke_public_key(key_id: str, principal: Principal = Depends(require_princi
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found.")
     holder, _ = found
     if holder != owner:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This key belongs to another account.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="This key belongs to another account."
+        )
     if not revoke_key(owner, key_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found or already revoked.")
-    _, record = find_key(key_id)
+    revoked = find_key(key_id)
+    if revoked is None:  # se acaba de revocar (no borrar): sigue en el registro
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found.")
+    _, record = revoked
     # P-01 (a): lo firmado con esta llave deja de verificar (/verify: signing_key_active).
     # Se informa cuántos mandatos vigentes quedan sin efecto, para que el titular sepa
     # qué tiene que volver a firmar.
