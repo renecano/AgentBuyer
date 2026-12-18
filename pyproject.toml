@@ -24,6 +24,10 @@ ignore = ["E501"]
 "conftest.py" = ["S101", "S105"]
 # load_dotenv() debe correr ANTES de importar los módulos que leen el entorno al cargar.
 "api/main.py" = ["E402"]
+# Generador de docs/RESULTS.md (Fase 10): lanza comandos FIJOS del propio repo (pytest,
+# vitest vía npx resuelto con shutil.which, git, powershell para leer el hardware); no
+# hay entrada externa que llegue a un proceso.
+"scripts/benchmarks/**" = ["S603", "S607"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true

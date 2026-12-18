@@ -1,0 +1,516 @@
+{
+  "generated_at": "2026-12-18 20:17 UTC",
+  "commit": "4491157",
+  "hardware": {
+    "os": "Windows 11 (10.0.26300)",
+    "python": "3.13.5",
+    "cpu": "Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz",
+    "cores": 4,
+    "threads": 8,
+    "ram_gb": 7.8
+  },
+  "latency": {
+    "n": 500,
+    "warmup": 20,
+    "create_mandate": {
+      "n": 500,
+      "p50": 10.55,
+      "p95": 14.079,
+      "p99": 30.145,
+      "mean": 11.081,
+      "min": 7.657,
+      "max": 50.07
+    },
+    "verify": {
+      "n": 500,
+      "p50": 13.105,
+      "p95": 15.666,
+      "p99": 20.785,
+      "mean": 13.429,
+      "min": 10.535,
+      "max": 49.328
+    },
+    "verify_verdicts": {
+      "APPROVE": 500
+    },
+    "ledger_verify_full_chain": {
+      "events": 1040,
+      "valid": true,
+      "ms": 29.529
+    },
+    "ed25519_sign": {
+      "n": 5000,
+      "p50": 0.039,
+      "p95": 0.045,
+      "p99": 0.068,
+      "mean": 0.04,
+      "min": 0.038,
+      "max": 0.108
+    },
+    "ed25519_verify": {
+      "n": 5000,
+      "p50": 0.101,
+      "p95": 0.113,
+      "p99": 0.166,
+      "mean": 0.104,
+      "min": 0.101,
+      "max": 0.433
+    },
+    "mandate_canonical_bytes": {
+      "n": 1000,
+      "p50": 0.16,
+      "p95": 0.187,
+      "p99": 0.283,
+      "mean": 0.166,
+      "min": 0.156,
+      "max": 0.403
+    },
+    "message_bytes": 728,
+    "python": "3.13.5"
+  },
+  "attacks": [
+    {
+      "family": "Firma del mandato",
+      "attack": "A. Mandato sin firma",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:80"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "B. Sello del servidor presentado como firma de una persona",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:87"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "C. Firma válida con una llave propia NO registrada",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:94"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "D. Firma basura (5 variantes)",
+      "note": "",
+      "blocked": true,
+      "passed": 5,
+      "total": 5,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:102"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "E. Campo alterado después de firmar (límites, comercio, vencimiento…)",
+      "note": "",
+      "blocked": true,
+      "passed": 7,
+      "total": 7,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:175",
+        "tests/test_mandate_signature_attacks.py:200"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "Firma de otro propósito (registro de llave) presentada como mandato",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:157"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "Límite alterado EN LA BASE después de crear (insider / inyección)",
+      "note": "",
+      "blocked": true,
+      "passed": 2,
+      "total": 2,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_v2.py:217",
+        "tests/test_mandate_v2.py:202"
+      ]
+    },
+    {
+      "family": "Firma del mandato",
+      "attack": "Payment token de otro mandato",
+      "note": "",
+      "blocked": true,
+      "passed": 2,
+      "total": 2,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:209",
+        "tests/test_mandate_signature_attacks.py:217"
+      ]
+    },
+    {
+      "family": "Dueño",
+      "attack": "Firma de otro dueño",
+      "note": "",
+      "blocked": true,
+      "passed": 4,
+      "total": 4,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:112",
+        "tests/test_mandate_signature_attacks.py:118",
+        "tests/test_mandate_signature_attacks.py:124",
+        "tests/test_mandate_signature_attacks.py:132"
+      ]
+    },
+    {
+      "family": "Dueño",
+      "attack": "Llave revocada (antes y después de crear el mandato; re-registro)",
+      "note": "",
+      "blocked": true,
+      "passed": 3,
+      "total": 3,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:141",
+        "tests/test_mandate_signature_attacks.py:147",
+        "tests/test_key_registration.py:393"
+      ]
+    },
+    {
+      "family": "Dueño",
+      "attack": "Squatting de la llave de otra persona (4 vectores)",
+      "note": "Los 4 vectores van dentro del test: firma al azar, firma propia de un mensaje con la pubkey ajena, firma de la víctima capturada para otro challenge y firma con una llave propia ya registrada.",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_key_registration.py:280"
+      ]
+    },
+    {
+      "family": "Dueño",
+      "attack": "Token de sesión robado SIN acceso al correo intenta registrar una llave",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_key_challenges.py:394"
+      ]
+    },
+    {
+      "family": "Sesión",
+      "attack": "Tokens JWT inválidos",
+      "note": "13 tokens: basura, firma ajena, payload alterado, alg none, otro HMAC, vencido, vencido hace 1 s, emisor ajeno, sin exp, sin sub, sin rol, rol desconocido, rol service en un JWT; más sin cabecera y esquema no Bearer.",
+      "blocked": true,
+      "passed": 15,
+      "total": 15,
+      "missing": [],
+      "locations": [
+        "tests/test_auth_tokens.py:158",
+        "tests/test_auth_tokens.py:110",
+        "tests/test_auth_tokens.py:116"
+      ]
+    },
+    {
+      "family": "Replay",
+      "attack": "Replay del challenge de registro de llave",
+      "note": "",
+      "blocked": true,
+      "passed": 2,
+      "total": 2,
+      "missing": [],
+      "locations": [
+        "tests/test_key_registration.py:148",
+        "tests/test_key_challenges.py:123"
+      ]
+    },
+    {
+      "family": "Replay",
+      "attack": "Replay del nonce de un intento de compra (también tras reiniciar)",
+      "note": "",
+      "blocked": true,
+      "passed": 3,
+      "total": 3,
+      "missing": [],
+      "locations": [
+        "tests/test_service_verify.py:110",
+        "tests/test_ledger_persistence.py:225",
+        "tests/test_ledger_persistence.py:289"
+      ]
+    },
+    {
+      "family": "Replay",
+      "attack": "Replay de la creación de un mandato (también tras reiniciar)",
+      "note": "",
+      "blocked": true,
+      "passed": 2,
+      "total": 2,
+      "missing": [],
+      "locations": [
+        "tests/test_mandate_signature_attacks.py:165",
+        "tests/test_persistence.py:135"
+      ]
+    },
+    {
+      "family": "Replay",
+      "attack": "Reuso del código de login",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_auth_email_otp.py:129"
+      ]
+    },
+    {
+      "family": "Reglas",
+      "attack": "Montos inválidos (negativo, cero, -1 centavo, float, texto, bool)",
+      "note": "",
+      "blocked": true,
+      "passed": 8,
+      "total": 8,
+      "missing": [],
+      "locations": [
+        "engine/tests/test_evaluator.py:141"
+      ]
+    },
+    {
+      "family": "Reglas",
+      "attack": "Categoría o comercio por substring / sufijo",
+      "note": "",
+      "blocked": true,
+      "passed": 10,
+      "total": 10,
+      "missing": [],
+      "locations": [
+        "engine/tests/test_evaluator.py:219",
+        "engine/tests/test_evaluator.py:239"
+      ]
+    },
+    {
+      "family": "Reglas",
+      "attack": "TOCTOU: compras concurrentes contra max_uses y el presupuesto mensual",
+      "note": "",
+      "blocked": true,
+      "passed": 2,
+      "total": 2,
+      "missing": [],
+      "locations": [
+        "tests/test_atomic_budget.py:137",
+        "tests/test_atomic_budget.py:159"
+      ]
+    },
+    {
+      "family": "Agente",
+      "attack": "Intento firmado por otro agente o alterado tras la firma del agente",
+      "note": "",
+      "blocked": true,
+      "passed": 3,
+      "total": 3,
+      "missing": [],
+      "locations": [
+        "tests/test_service_verify.py:157"
+      ]
+    },
+    {
+      "family": "Agente",
+      "attack": "El servidor firma como un agente que no opera (9A)",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_fase9a.py:257"
+      ]
+    },
+    {
+      "family": "Evidencia",
+      "attack": "Fila del ledger alterada en la base",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_ledger_persistence.py:173"
+      ]
+    },
+    {
+      "family": "Costo",
+      "attack": "Muchas cuentas suman corridas sin límite (tope global P-16)",
+      "note": "",
+      "blocked": true,
+      "passed": 1,
+      "total": 1,
+      "missing": [],
+      "locations": [
+        "tests/test_fase9a.py:148"
+      ]
+    }
+  ],
+  "comparison": [
+    {
+      "attack": "Token de sesión robado crea o amplía un mandato",
+      "results": {
+        "(a) API key compartida / HMAC": true,
+        "(b) Solo sesión bearer": false,
+        "(c) Firma del servidor por el usuario": false,
+        "(d) AgentBuyer: firma de la persona en su dispositivo": true
+      }
+    },
+    {
+      "attack": "Agente / integración comprometida fabrica un mandato",
+      "results": {
+        "(a) API key compartida / HMAC": false,
+        "(b) Solo sesión bearer": false,
+        "(c) Firma del servidor por el usuario": false,
+        "(d) AgentBuyer: firma de la persona en su dispositivo": true
+      }
+    },
+    {
+      "attack": "Escritura en la base sube un límite ya firmado",
+      "results": {
+        "(a) API key compartida / HMAC": true,
+        "(b) Solo sesión bearer": false,
+        "(c) Firma del servidor por el usuario": true,
+        "(d) AgentBuyer: firma de la persona en su dispositivo": true
+      }
+    },
+    {
+      "attack": "Filtración de los secretos del servidor",
+      "results": {
+        "(a) API key compartida / HMAC": false,
+        "(b) Solo sesión bearer": false,
+        "(c) Firma del servidor por el usuario": false,
+        "(d) AgentBuyer: firma de la persona en su dispositivo": true
+      }
+    },
+    {
+      "attack": "Alteración de los límites en tránsito",
+      "results": {
+        "(a) API key compartida / HMAC": true,
+        "(b) Solo sesión bearer": false,
+        "(c) Firma del servidor por el usuario": true,
+        "(d) AgentBuyer: firma de la persona en su dispositivo": true
+      }
+    },
+    {
+      "attack": "Revocar el dispositivo invalida lo que firmó",
+      "results": {
+        "(a) API key compartida / HMAC": false,
+        "(b) Solo sesión bearer": false,
+        "(c) Firma del servidor por el usuario": false,
+        "(d) AgentBuyer: firma de la persona en su dispositivo": true
+      }
+    }
+  ],
+  "coverage_backend": {
+    "passed": 1103,
+    "failed": 0,
+    "total_percent": 90.81,
+    "layers": {
+      "api": {
+        "statements": 789,
+        "covered": 762,
+        "branches": 188,
+        "covered_branches": 169,
+        "percent": 95.29
+      },
+      "audit": {
+        "statements": 100,
+        "covered": 94,
+        "branches": 28,
+        "covered_branches": 22,
+        "percent": 90.62
+      },
+      "core": {
+        "statements": 1545,
+        "covered": 1473,
+        "branches": 362,
+        "covered_branches": 317,
+        "percent": 93.86
+      },
+      "engine": {
+        "statements": 257,
+        "covered": 182,
+        "branches": 132,
+        "covered_branches": 69,
+        "percent": 64.52
+      },
+      "mandate": {
+        "statements": 313,
+        "covered": 295,
+        "branches": 152,
+        "covered_branches": 136,
+        "percent": 92.69
+      },
+      "scripts": {
+        "statements": 768,
+        "covered": 697,
+        "branches": 116,
+        "covered_branches": 95,
+        "percent": 89.59
+      }
+    },
+    "tests_by_directory": {
+      "core/tests": 13,
+      "engine/tests": 56,
+      "tests": 1034
+    }
+  },
+  "coverage_frontend": {
+    "passed": 279,
+    "failed": 0,
+    "total_statements_percent": 32.37,
+    "total_branches_percent": 23.41,
+    "groups": {
+      "src/components + App": {
+        "statements": 1158,
+        "covered": 0,
+        "percent": 0.0
+      },
+      "src/lib": {
+        "statements": 782,
+        "covered": 628,
+        "percent": 80.31
+      }
+    },
+    "tests_by_file": {
+      "src/lib/canonical.test.ts": 39,
+      "src/lib/enrollment.test.ts": 30,
+      "src/lib/keystore.test.ts": 39,
+      "src/lib/mandateMessage.test.ts": 95,
+      "src/lib/mandateMessageV2.test.ts": 28,
+      "src/lib/presentation.test.ts": 7,
+      "src/lib/signedMandate.test.ts": 28,
+      "src/lib/signing.test.ts": 12,
+      "src/test/setup.test.ts": 1
+    }
+  }
+}
