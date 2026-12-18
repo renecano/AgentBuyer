@@ -1,6 +1,7 @@
 import json
 
 from fastapi.testclient import TestClient
+
 from api.main import app
 from core import merchant_search
 from tests.conftest import KeyRegistrar, SignedMandatePoster
@@ -8,8 +9,13 @@ from tests.conftest import KeyRegistrar, SignedMandatePoster
 client = TestClient(app)
 
 WEB_OFFERS = [
-    {"merchant": "VuelaYa", "price": 130.0, "currency": "USD",
-     "details": "BUE-COR directo", "url": "https://vuelaya.example/1"},
+    {
+        "merchant": "VuelaYa",
+        "price": 130.0,
+        "currency": "USD",
+        "details": "BUE-COR directo",
+        "url": "https://vuelaya.example/1",
+    },
 ]
 
 SEARCH_FIELDS = {"origin": "BUE", "destination": "COR", "departure_date": "2026-09-15"}
@@ -36,10 +42,8 @@ def test_full_pipeline_headless(monkeypatch, auth_headers):
             "allowed_categories": ["travel.flights"],
             "allowed_merchants": ["mch_vuelaya"],
             "max_uses": 3,
-            "conditions": [
-                {"type": "price_below", "value": 150.0}
-            ]
-        }
+            "conditions": [{"type": "price_below", "value": 150.0}],
+        },
     }
     # Crear mandato exige token de persona: el dueño sale de ahí (api/security.py).
     resp = poster.post(mandate_payload, headers=auth_headers)
@@ -49,7 +53,11 @@ def test_full_pipeline_headless(monkeypatch, auth_headers):
     assert client.get("/merchant/flights").status_code == 404
 
     # 4. Run agent (descubrimiento web real, mockeado arriba)
-    resp = client.post("/agent/run", json={"mandate_id": "mandate_test_001", "search_fields": SEARCH_FIELDS}, headers=auth_headers)
+    resp = client.post(
+        "/agent/run",
+        json={"mandate_id": "mandate_test_001", "search_fields": SEARCH_FIELDS},
+        headers=auth_headers,
+    )
     assert resp.status_code == 200
     agent_res = resp.json()
     assert "attempt" in agent_res
@@ -60,7 +68,11 @@ def test_full_pipeline_headless(monkeypatch, auth_headers):
     assert resp.status_code == 200
 
     # 6. Run agent after revocation -> Must fail immediately
-    resp2 = client.post("/agent/run", json={"mandate_id": "mandate_test_001", "search_fields": SEARCH_FIELDS}, headers=auth_headers)
+    resp2 = client.post(
+        "/agent/run",
+        json={"mandate_id": "mandate_test_001", "search_fields": SEARCH_FIELDS},
+        headers=auth_headers,
+    )
     assert resp2.status_code == 200
     agent_res2 = resp2.json()
     assert agent_res2["purchase_completed"] is False

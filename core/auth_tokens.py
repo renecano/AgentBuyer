@@ -11,12 +11,13 @@ Claims:
     exp   expira en (epoch UTC) = iat + JWT_TTL_SECONDS (default 3600).
     jti   id único del token, para poder revocarlo más adelante.
 """
+
 from __future__ import annotations
 
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
@@ -40,10 +41,10 @@ _REQUIRED_CLAIMS = ["iss", "sub", "role", "iat", "exp"]
 # ADVERTENCIA: SOLO para desarrollo local. Está en el repositorio, así que cualquiera
 # podría falsificar tokens firmados con ella. Por construcción solo se usa con
 # AUTH_DEV_MODE=true y sin JWT_SECRET; en cualquier otro caso falta de clave = error.
-_DEV_ONLY_SECRET = "dev-only-insecure-jwt-secret-do-not-use-in-production"
+_DEV_ONLY_SECRET = "dev-only-insecure-jwt-secret-do-not-use-in-production"  # noqa: S105 — ver arriba: solo dev
 _dev_secret_warned = False
 
-_GENERATE_SECRET_HINT = 'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+_GENERATE_SECRET_HINT = 'python -c "import secrets; print(secrets.token_urlsafe(48))"'  # noqa: S105 — es la orden para generar uno, no un secreto
 
 
 class InvalidAccessToken(Exception):
@@ -56,10 +57,10 @@ class TokenConfigError(ValueError):
 
 def _signing_secret() -> str:
     """Clave de firma. Reglas, en orden:
-      1. JWT_SECRET definido → se usa si tiene al menos MIN_SECRET_BYTES; si no, error
-         (una clave explícita inválida NUNCA cae a la de desarrollo, ni en modo dev).
-      2. Sin JWT_SECRET y AUTH_DEV_MODE=true → clave de desarrollo, con advertencia.
-      3. Sin JWT_SECRET en cualquier otro caso → error. Único camino en producción.
+    1. JWT_SECRET definido → se usa si tiene al menos MIN_SECRET_BYTES; si no, error
+       (una clave explícita inválida NUNCA cae a la de desarrollo, ni en modo dev).
+    2. Sin JWT_SECRET y AUTH_DEV_MODE=true → clave de desarrollo, con advertencia.
+    3. Sin JWT_SECRET en cualquier otro caso → error. Único camino en producción.
     """
     global _dev_secret_warned
     secret = os.getenv("JWT_SECRET", "").strip()
@@ -118,7 +119,7 @@ def create_access_token(
     if role not in KNOWN_ROLES:
         raise ValueError(f"Rol desconocido: {role!r}.")
 
-    issued_at = (now or datetime.now(timezone.utc)).replace(microsecond=0)
+    issued_at = (now or datetime.now(UTC)).replace(microsecond=0)
     lifetime = ttl_seconds if ttl_seconds is not None else access_token_ttl_seconds()
     payload = {
         "iss": ISSUER,

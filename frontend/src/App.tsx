@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLatest } from "./lib/useLatest";
 import { AnimatePresence, motion } from "framer-motion";
 import Saturday, { type SaturdayState } from "./components/Saturday";
 import MandateCreator from "./components/MandateCreator";
@@ -136,7 +137,8 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
   const [showDemoStage, setShowDemoStage] = useState(false);
   const demoTimer = useRef<number | null>(null);
   const demoAbort = useRef<AbortController | null>(null);
-  const demoAdvance = useRef<() => void>(() => undefined);
+  // Timers y teclado llaman SIEMPRE a la versión más reciente del handler (7.3, 8.2).
+  const demoAdvance = useLatest(advanceDemoPresentation);
   const demoRunningRef = useRef(false);
   const demoExecutingRef = useRef(false);
   const demoPausedRef = useRef(false);
@@ -167,22 +169,27 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
     verifying: "Verifying with the gatekeeper…",
   };
 
-  const loadMission = useCallback(async (preserveSaturday = false) => {
-    setBusy("loading");
-    setError(null);
-    try {
-      // Solo el mandato: los vuelos llegan de la búsqueda web real al correr el agente.
-      const mandateData = await request<MandateRecord>(`/mandates/${mandateId}`);
-      setMandate(mandateData);
-      if (!preserveSaturday) setSaturdayState(mandateData.live_state.status === "revoked" ? "reject" : "idle");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No connection to the system.");
-    } finally {
-      setBusy(null);
-    }
-  }, [mandateId]);
+  // 8.2: se carga una vez por montaje (App monta Mission Control con key = mandato).
+  // El estado se toca solo en los callbacks de la respuesta, nunca de forma síncrona
+  // dentro del efecto ni después de desmontar; "cargando" ya es el estado inicial.
+  const loadMission = useCallback((isCurrent: () => boolean) =>
+    // Solo el mandato: los vuelos llegan de la búsqueda web real al correr el agente.
+    request<MandateRecord>(`/mandates/${mandateId}`).then(
+      (mandateData) => {
+        if (!isCurrent()) return;
+        setMandate(mandateData);
+        setSaturdayState(mandateData.live_state.status === "revoked" ? "reject" : "idle");
+      },
+      (caught: unknown) => {
+        if (isCurrent()) setError(caught instanceof Error ? caught.message : "No connection to the system.");
+      },
+    ).finally(() => { if (isCurrent()) setBusy(null); }), [mandateId]);
 
-  useEffect(() => { void loadMission(); }, [loadMission]);
+  useEffect(() => {
+    let current = true;
+    void loadMission(() => current);
+    return () => { current = false; };
+  }, [loadMission]);
   useEffect(() => {
     if (!toast) return undefined;
     const timeout = window.setTimeout(() => setToast(null), 3000);
@@ -497,40 +504,45 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
     if (!nextPaused) scheduleDemoPause();
   }
 
-  demoAdvance.current = () => advanceDemoPresentation();
-
+  // El cartel del acto aparece en cada cambio de acto (ajuste durante el render) y se
+  // oculta solo a los 4,5 s (el efecto solo programa el temporizador).
+  const [stageAct, setStageAct] = useState<DemoAct | null>(null);
+  if (stageAct !== demoViewAct) {
+    setStageAct(demoViewAct);
+    setShowDemoStage(demoViewAct !== null);
+  }
   useEffect(() => {
-    if (!demoViewAct) { setShowDemoStage(false); return; }
-    setShowDemoStage(true);
+    if (!showDemoStage) return undefined;
     const timer = window.setTimeout(() => setShowDemoStage(false), 4500);
     return () => window.clearTimeout(timer);
-  }, [demoViewAct]);
+  }, [showDemoStage, demoViewAct]);
+
+  const latestStartDemo = useLatest(startDemo);
+  const latestOnDemoAutostarted = useLatest(onDemoAutostarted);
 
   useEffect(() => {
     // Una sola vez por montaje, pase lo que pase con las dependencias del efecto.
     if (demoAutostartFired.current) return;
     if (!autoStartDemoAt || !mandate || demoRunningRef.current || busy !== null) return;
     demoAutostartFired.current = true;
-    onDemoAutostarted?.();
-    void startDemo(autoStartDemoAt);
-  }, [autoStartDemoAt, mandate, busy, onDemoAutostarted]);
+    latestOnDemoAutostarted.current?.();
+    void latestStartDemo.current(autoStartDemoAt);
+  }, [autoStartDemoAt, mandate, busy, latestOnDemoAutostarted, latestStartDemo]);
 
   // 7.3: el listener llama SIEMPRE a la versión más reciente del handler (ref). Antes
   // capturaba la de su último registro y, si cambiaba demoViewAct sin que cambiara
   // demoAct, la barra espaciadora usaba un estado viejo.
-  const advanceDemoRef = useRef(advanceDemoPresentation);
-  advanceDemoRef.current = advanceDemoPresentation;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!demoRunning || demoExecuting) return;
       if (event.key === " " || event.key === "ArrowRight") {
         event.preventDefault();
-        advanceDemoRef.current();
+        demoAdvance.current();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [demoRunning, demoExecuting]);
+  }, [demoRunning, demoExecuting, demoAdvance]);
 
   useEffect(() => {
     // Al desmontar de verdad: corta los timers de la demo y cualquier petición
@@ -808,20 +820,24 @@ function App() {
   // P-17: "START DEMO" desde Mission Control vuelve al wizard y emite un mandato nuevo.
   const [autoStartWizardDemo, setAutoStartWizardDemo] = useState(false);
   const [demoTourStop, setDemoTourStop] = useState<DemoTourStop | null>(null);
-  const demoAutostartConsumed = useRef(false);
+  const [demoAutostartConsumed, setDemoAutostartConsumed] = useState(false);
 
   // Sesión caída (401 o expiración): se suelta el mandato abierto y se vuelve al
   // login. Si la próxima sesión es de otra persona, ese mandato ya no es suyo
   // (daría 403), así que no se hereda entre sesiones.
-  useEffect(() => {
-    if (isAuthenticated) return;
-    setActiveMandateId(null);
-    setView("mission");
-    setContinueDemoAfterEmission(false);
-    setAutoStartWizardDemo(false);
-    setDemoTourStop(null);
-    demoAutostartConsumed.current = false;
-  }, [isAuthenticated]);
+  // 8.2: se ajusta durante el render al detectar la caída, no en un efecto.
+  const [wasAuthenticated, setWasAuthenticated] = useState(isAuthenticated);
+  if (wasAuthenticated !== isAuthenticated) {
+    setWasAuthenticated(isAuthenticated);
+    if (!isAuthenticated) {
+      setActiveMandateId(null);
+      setView("mission");
+      setContinueDemoAfterEmission(false);
+      setAutoStartWizardDemo(false);
+      setDemoTourStop(null);
+      setDemoAutostartConsumed(false);
+    }
+  }
 
   const advanceDemoTour = useCallback(() => {
     if (demoTourStop === "purchases") {
@@ -833,15 +849,15 @@ function App() {
     setView("mission");
   }, [demoTourStop]);
 
-  // El corte va en el render, no solo en el efecto de arriba: si esperáramos al
+  // El corte va en el render, no solo en el ajuste de arriba: si esperáramos a un
   // efecto, el frame en que se cae la sesión aún montaría Mission Control y este
   // dispararía sus llamadas (ahora 401) antes de desmontarse.
   if (!isAuthenticated || !activeMandateId) {
     return <MandateCreator
       autoStartDemo={autoStartWizardDemo}
       onAutoStartDemoConsumed={() => setAutoStartWizardDemo(false)}
-      onCreated={(mandateId) => { demoAutostartConsumed.current = false; setContinueDemoAfterEmission(false); setDemoTourStop(null); setActiveMandateId(mandateId); setView("mission"); }}
-      onDemoCreated={(mandateId) => { demoAutostartConsumed.current = false; setContinueDemoAfterEmission(true); setDemoTourStop(null); setActiveMandateId(mandateId); setView("mission"); }}
+      onCreated={(mandateId) => { setDemoAutostartConsumed(false); setContinueDemoAfterEmission(false); setDemoTourStop(null); setActiveMandateId(mandateId); setView("mission"); }}
+      onDemoCreated={(mandateId) => { setDemoAutostartConsumed(false); setContinueDemoAfterEmission(true); setDemoTourStop(null); setActiveMandateId(mandateId); setView("mission"); }}
     />;
   }
 
@@ -856,8 +872,8 @@ function App() {
         </div>
       </nav>
       {demoTourStop && <DemoTourOverlay stop={demoTourStop} onNext={advanceDemoTour} />}
-      {view === "mission" && <MissionControl mandateId={activeMandateId} onCreateNew={() => { demoAutostartConsumed.current = false; setContinueDemoAfterEmission(false); setDemoTourStop(null); setActiveMandateId(null); }} onRestartDemo={() => { demoAutostartConsumed.current = false; setContinueDemoAfterEmission(false); setDemoTourStop(null); setAutoStartWizardDemo(true); setActiveMandateId(null); }} onNavigate={setView} autoStartDemoAt={continueDemoAfterEmission && !demoAutostartConsumed.current ? 2 : undefined} onDemoAutostarted={() => { demoAutostartConsumed.current = true; setContinueDemoAfterEmission(false); }} onDemoFinished={() => { setDemoTourStop("purchases"); setView("account"); }} />}
-      {view === "account" && <AccountView mandateId={activeMandateId} />}
+      {view === "mission" && <MissionControl key={activeMandateId} mandateId={activeMandateId} onCreateNew={() => { setDemoAutostartConsumed(false); setContinueDemoAfterEmission(false); setDemoTourStop(null); setActiveMandateId(null); }} onRestartDemo={() => { setDemoAutostartConsumed(false); setContinueDemoAfterEmission(false); setDemoTourStop(null); setAutoStartWizardDemo(true); setActiveMandateId(null); }} onNavigate={setView} autoStartDemoAt={continueDemoAfterEmission && !demoAutostartConsumed ? 2 : undefined} onDemoAutostarted={() => { setDemoAutostartConsumed(true); setContinueDemoAfterEmission(false); }} onDemoFinished={() => { setDemoTourStop("purchases"); setView("account"); }} />}
+      {view === "account" && <AccountView key={activeMandateId} mandateId={activeMandateId} />}
       {view === "audit" && <AuditView />}
     </>
   );

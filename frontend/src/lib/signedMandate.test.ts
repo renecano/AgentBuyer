@@ -162,10 +162,10 @@ describe("createSignedMandate (POST /mandates)", () => {
   function respond(...responses: Array<{ status: number; body: unknown }>) {
     const calls: SignedMandateBody[] = [];
     const queue = [...responses];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-      calls.push(JSON.parse(init.body as string));
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => {
+      calls.push(JSON.parse(init.body as string) as SignedMandateBody);
       const next = queue.shift()!;
-      return new Response(JSON.stringify(next.body), { status: next.status, headers: { "Content-Type": "application/json" } });
+      return Promise.resolve(new Response(JSON.stringify(next.body), { status: next.status, headers: { "Content-Type": "application/json" } }));
     }));
     return calls;
   }

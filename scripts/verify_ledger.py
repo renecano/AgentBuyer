@@ -9,6 +9,7 @@ Para qué: si la API se negó a arrancar porque la cadena no verifica, esto dice
 dónde está el primer eslabón roto, para investigar sin exponer la API.
 Salida: 0 = la cadena verifica; 1 = no verifica o no se puede leer.
 """
+
 from __future__ import annotations
 
 import sys
@@ -31,7 +32,9 @@ def main() -> int:
         current = MigrationContext.configure(connection).get_current_revision()
     head = ScriptDirectory.from_config(db.alembic_config()).get_current_head()
     if current != head:
-        print(f"ERROR: the database is at revision {current!r}, the code expects {head!r}. Nothing was verified.")
+        print(
+            f"ERROR: the database is at revision {current!r}, the code expects {head!r}. Nothing was verified."
+        )
         engine.dispose()
         return 1
     engine.dispose()

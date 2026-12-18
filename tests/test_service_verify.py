@@ -2,6 +2,7 @@
 por /agent/run con escenarios explícitos que nunca compran.
 
 Todo por HTTP con credenciales reales; red y LLM simulados (firewall offline)."""
+
 import copy
 import secrets
 
@@ -40,17 +41,22 @@ def client(monkeypatch):
 
 @pytest.fixture()
 def mine(signed_poster) -> str:
-    signed_poster.create({
-        "mandate_id": "mnd_mine",
-        "human": {"id": "hum_x", "display_name": "X"},
-        "agent": {"id": "agt_saturday"},
-        "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
-        "constraints": {
-            "max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-            "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
-            "conditions": [{"type": "price_below", "value": 150}],
+    signed_poster.create(
+        {
+            "mandate_id": "mnd_mine",
+            "human": {"id": "hum_x", "display_name": "X"},
+            "agent": {"id": "agt_saturday"},
+            "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
+            "constraints": {
+                "max_amount_per_purchase": 150,
+                "allowed_categories": ["travel.flights"],
+                "allowed_merchants": ["mch_vuelaya"],
+                "max_uses": 3,
+                "conditions": [{"type": "price_below", "value": 150}],
+            },
         },
-    }, email=TEST_USER_EMAIL)
+        email=TEST_USER_EMAIL,
+    )
     return "mnd_mine"
 
 
@@ -60,11 +66,18 @@ def bearer(email: str) -> dict:
 
 def attempt(mandate_id: str, attempt_id: str = "att_1", currency: str = "USD", **extra) -> dict:
     return {
-        "attempt_id": attempt_id, "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
+        "attempt_id": attempt_id,
+        "mandate_id": mandate_id,
+        "presented_by_agent": "agt_saturday",
         # 6.3: intento reciente, ANTES de firmarlo (la firma del agente cubre created_at).
         "created_at": verify_api.attempt_timestamp(verify_api._utcnow()),
-        "purchase": {"merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": 10000,
-                     "currency": currency, "metadata": {"price_cents": 10000}},
+        "purchase": {
+            "merchant_id": "mch_vuelaya",
+            "category": "travel.flights",
+            "amount_cents": 10000,
+            "currency": currency,
+            "metadata": {"price_cents": 10000},
+        },
         **extra,
     }
 
@@ -75,12 +88,16 @@ def check(result: dict, rule: str) -> dict:
 
 # ── Credencial: solo el comercio/agente ─────────────────────────────────────
 
+
 def test_verify_requires_a_service_credential(client, mine, auth_headers, admin_headers):
     body = attempt(mine, nonce=secrets.token_hex(16))
     assert client.post("/verify", json=body).status_code == 401
     assert client.post("/verify", json=body, headers=auth_headers).status_code == 401  # un JWT no es una key
     assert client.post("/verify", json=body, headers=admin_headers).status_code == 401
-    assert client.post("/verify", json=body, headers={"X-Service-Key": "wrong-key-0123456789"}).status_code == 401
+    assert (
+        client.post("/verify", json=body, headers={"X-Service-Key": "wrong-key-0123456789"}).status_code
+        == 401
+    )
     assert live_state(mine)["uses_count"] == 0  # nada se ejecutó
 
     response = client.post("/verify", json=body, headers={"X-Service-Key": TEST_SERVICE_KEY})
@@ -88,6 +105,7 @@ def test_verify_requires_a_service_credential(client, mine, auth_headers, admin_
 
 
 # ── Anti-replay ─────────────────────────────────────────────────────────────
+
 
 def test_replayed_nonce_is_rejected(client, mine):
     nonce = secrets.token_hex(16)
@@ -116,6 +134,7 @@ def test_a_rejected_attempt_also_burns_its_nonce(client, mine):
 
 
 # ── Firma del agente (cuando el intento la declara) ─────────────────────────
+
 
 def signed(body: dict, agent_id: str = "agt_saturday") -> dict:
     body = {**body, "nonce": secrets.token_hex(16)}
@@ -152,7 +171,13 @@ def test_bad_agent_signature_is_rejected(client, mine, forgery):
 
 
 def test_agent_runs_sign_their_attempts(client, mine, monkeypatch):
-    monkeypatch.setattr(merchant_search, "_call_web_search", lambda prompt: '[{"merchant": "VuelaYa", "price": 120.0, "currency": "USD", "details": "d", "url": "https://vuelaya.example/1"}]')
+    monkeypatch.setattr(
+        merchant_search,
+        "_call_web_search",
+        lambda prompt: (
+            '[{"merchant": "VuelaYa", "price": 120.0, "currency": "USD", "details": "d", "url": "https://vuelaya.example/1"}]'
+        ),
+    )
     run = client.post("/agent/run", json={"mandate_id": mine}, headers=bearer(TEST_USER_EMAIL)).json()
     assert run["purchase_completed"] is True
     assert check(run["verification"], "agent_signature")["pass"] is True
@@ -160,6 +185,7 @@ def test_agent_runs_sign_their_attempts(client, mine, monkeypatch):
 
 
 # ── Moneda (en todo mandato) ────────────────────────────────────────────────
+
 
 def test_currency_must_match_on_every_mandate(client, mine):
     """Moneda distinta → REJECT. (7.2: antes también se probaba sobre el seed sellado.)"""
@@ -170,8 +196,11 @@ def test_currency_must_match_on_every_mandate(client, mine):
 
 # ── Escenarios de la demo vía /agent/run ────────────────────────────────────
 
+
 def run(client, mandate_id: str, scenario: str, email: str = TEST_USER_EMAIL):
-    return client.post("/agent/run", json={"mandate_id": mandate_id, "scenario": scenario}, headers=bearer(email))
+    return client.post(
+        "/agent/run", json={"mandate_id": mandate_id, "scenario": scenario}, headers=bearer(email)
+    )
 
 
 def test_trap_offer_is_caught_and_never_buys(client, mine):
@@ -207,10 +236,15 @@ def test_scenarios_are_only_for_the_owner_and_must_be_known(client, mine):
 
 
 def test_scenarios_do_not_spend_the_agent_quota(client, mine, monkeypatch):
-    monkeypatch.setattr(agent_api, "agent_run_quota", PerSubjectQuota(limit=1, window_seconds=3600, clock=FakeClock()))
+    monkeypatch.setattr(
+        agent_api, "agent_run_quota", PerSubjectQuota(limit=1, window_seconds=3600, clock=FakeClock())
+    )
     for _ in range(3):
         assert run(client, mine, "trap_offer").status_code == 200
-    assert client.post("/agent/run", json={"mandate_id": mine}, headers=bearer(TEST_USER_EMAIL)).status_code == 200
+    assert (
+        client.post("/agent/run", json={"mandate_id": mine}, headers=bearer(TEST_USER_EMAIL)).status_code
+        == 200
+    )
 
 
 def test_a_scenario_that_would_approve_still_buys_nothing(client, mine, monkeypatch):
@@ -226,7 +260,13 @@ def test_a_scenario_that_would_approve_still_buys_nothing(client, mine, monkeypa
 
 def test_scenario_events_cannot_be_disputed_as_purchases(client, mine):
     run(client, mine, "trap_offer")
-    attempt_id = next(event["attempt_id"] for event in get_trail_events(mandate_id=mine) if event["type"] == "scenario_verification")
-    claim = client.post("/disputes/file", json={"attempt_id": attempt_id, "mandate_id": mine}, headers=bearer(TEST_USER_EMAIL)).json()
+    attempt_id = next(
+        event["attempt_id"]
+        for event in get_trail_events(mandate_id=mine)
+        if event["type"] == "scenario_verification"
+    )
+    claim = client.post(
+        "/disputes/file", json={"attempt_id": attempt_id, "mandate_id": mine}, headers=bearer(TEST_USER_EMAIL)
+    ).json()
     # No hay verificación de COMPRA de ese intento: el árbitro no lo trata como un cargo aprobado.
     assert claim["liable_party"] == "MERCHANT" and claim["verdict"] == "MERCHANT_LIABLE_UNVERIFIED"

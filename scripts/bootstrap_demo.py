@@ -13,6 +13,7 @@ está en modo desarrollo (los códigos OTP solo vienen en la respuesta en ese mo
 La llave privada vive solo en este proceso: el mandato se puede usar, pero no firmar
 otro con la misma llave (eso es lo correcto para una llave no exportable).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,7 +24,9 @@ from scripts.demo_flow import DemoFlowError, HttpTransport, enroll, sign_mandate
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Creates a demo user with a signed mandate (development only).")
+    parser = argparse.ArgumentParser(
+        description="Creates a demo user with a signed mandate (development only)."
+    )
     parser.add_argument("--api", default="http://127.0.0.1:8000")
     parser.add_argument("--email", default="demo.user@example.com")
     args = parser.parse_args(argv)
@@ -38,7 +41,9 @@ def main(argv=None) -> int:
     except (DemoFlowError, OSError) as error:
         print(f"ERROR: {error}")
         return 1
-    print(f"Signed mandate: {record['mandate']['mandate_id']} (cardholder {person.email}, key {person.key_id})")
+    print(
+        f"Signed mandate: {record['mandate']['mandate_id']} (cardholder {person.email}, key {person.key_id})"
+    )
     print(f"Access token (Authorization: Bearer ...): {person.token}")
     return 0
 

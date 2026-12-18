@@ -8,8 +8,9 @@ Escrita a mano (no autogenerada) y congelada: una migración describe la base en
 momento, no importa el esquema vivo del código. tests/test_persistence.py comprueba
 que, aplicada, coincide con core/db_schema.py.
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0001_mandates_and_keys"
 down_revision = None
@@ -28,7 +29,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.Text, nullable=False),
         sa.Column("revoked_at", sa.Text, nullable=True),
         sa.CheckConstraint("alg = 'ed25519'", name="ck_owner_keys_alg"),
-        sa.CheckConstraint("owner_email = lower(trim(owner_email)) AND owner_email <> ''", name="ck_owner_keys_owner_normalized"),
+        sa.CheckConstraint(
+            "owner_email = lower(trim(owner_email)) AND owner_email <> ''",
+            name="ck_owner_keys_owner_normalized",
+        ),
         sa.CheckConstraint("length(public_key) = 64", name="ck_owner_keys_public_key_length"),
     )
     op.create_index("ix_owner_keys_owner_revoked", "owner_keys", ["owner_email", "revoked_at"])
@@ -45,13 +49,18 @@ def upgrade() -> None:
         sa.Column("created_at", sa.Text, nullable=False),
         sa.CheckConstraint("status IN ('active', 'paused', 'revoked', 'expired')", name="ck_mandates_status"),
         sa.CheckConstraint("uses_count >= 0 AND amount_spent_cents >= 0", name="ck_mandates_counters"),
-        sa.CheckConstraint("owner_email IS NULL OR owner_email = lower(trim(owner_email))", name="ck_mandates_owner_normalized"),
+        sa.CheckConstraint(
+            "owner_email IS NULL OR owner_email = lower(trim(owner_email))",
+            name="ck_mandates_owner_normalized",
+        ),
     )
     op.create_index("ix_mandates_owner_email", "mandates", ["owner_email"])
 
     op.create_table(
         "mandate_signers",
-        sa.Column("mandate_id", sa.Text, sa.ForeignKey("mandates.mandate_id", ondelete="CASCADE"), primary_key=True),
+        sa.Column(
+            "mandate_id", sa.Text, sa.ForeignKey("mandates.mandate_id", ondelete="CASCADE"), primary_key=True
+        ),
         sa.Column("kind", sa.Text, nullable=False),
         sa.Column("key_id", sa.Text, sa.ForeignKey("owner_keys.key_id"), nullable=True),
         sa.Column("public_key", sa.Text, nullable=True),
@@ -64,7 +73,9 @@ def upgrade() -> None:
 
     op.create_table(
         "mandate_periods",
-        sa.Column("mandate_id", sa.Text, sa.ForeignKey("mandates.mandate_id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "mandate_id", sa.Text, sa.ForeignKey("mandates.mandate_id", ondelete="CASCADE"), nullable=False
+        ),
         sa.Column("month", sa.Text, nullable=False),
         sa.Column("uses", sa.Integer, nullable=False),
         sa.Column("spent_cents", sa.Integer, nullable=False),

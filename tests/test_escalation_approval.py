@@ -1,12 +1,13 @@
 """Integración de la revisión humana de escalaciones:
 POST /mandates/{mandate_id}/approve_escalation."""
+
 import pytest
 from fastapi.testclient import TestClient
-from tests.conftest import verify_as_service
 
 from api.main import app
 from audit.log import get_trail_events
 from core import mandate_store
+from tests.conftest import verify_as_service
 
 # 4.2 (P-03): /verify es la verificación del comercio/agente: credencial `service`.
 pytestmark = pytest.mark.usefixtures("service_key")
@@ -41,18 +42,21 @@ def make_mandate() -> dict:
 
 def escalate_attempt(client: TestClient, attempt_id: str = "att_esc_1", amount_cents: int = 30000) -> dict:
     """Crea un intento que escala (monto sobre el límite) y devuelve el resultado."""
-    result = verify_as_service(client, {
-        "attempt_id": attempt_id,
-        "mandate_id": MANDATE_ID,
-        "presented_by_agent": "agt_test",
-        "purchase": {
-            "merchant_id": "mch_vuelaya",
-            "category": "travel.flights",
-            "amount_cents": amount_cents,
-            "currency": "USD",
-            "metadata": {"price_cents": amount_cents},
+    result = verify_as_service(
+        client,
+        {
+            "attempt_id": attempt_id,
+            "mandate_id": MANDATE_ID,
+            "presented_by_agent": "agt_test",
+            "purchase": {
+                "merchant_id": "mch_vuelaya",
+                "category": "travel.flights",
+                "amount_cents": amount_cents,
+                "currency": "USD",
+                "metadata": {"price_cents": amount_cents},
+            },
         },
-    }).json()
+    ).json()
     assert result["verdict"] == "ESCALATE", result
     return result
 
@@ -143,15 +147,21 @@ def test_cannot_review_twice(client, signed_poster):
 def test_cannot_review_an_approved_attempt(client, signed_poster):
     """Solo lo escalado admite revisión — un APPROVE normal no se 're-aprueba'."""
     signed_poster.create(make_mandate())
-    result = verify_as_service(client, {
-        "attempt_id": "att_ok_1",
-        "mandate_id": MANDATE_ID,
-        "presented_by_agent": "agt_test",
-        "purchase": {
-            "merchant_id": "mch_vuelaya", "category": "travel.flights",
-            "amount_cents": 10000, "currency": "USD", "metadata": {"price_cents": 10000},
+    result = verify_as_service(
+        client,
+        {
+            "attempt_id": "att_ok_1",
+            "mandate_id": MANDATE_ID,
+            "presented_by_agent": "agt_test",
+            "purchase": {
+                "merchant_id": "mch_vuelaya",
+                "category": "travel.flights",
+                "amount_cents": 10000,
+                "currency": "USD",
+                "metadata": {"price_cents": 10000},
+            },
         },
-    }).json()
+    ).json()
     assert result["verdict"] == "APPROVE"
     assert review(client, "approve", attempt_id="att_ok_1").status_code == 409
 
@@ -159,7 +169,5 @@ def test_cannot_review_an_approved_attempt(client, signed_poster):
 def test_invalid_body_is_422(client, signed_poster):
     signed_poster.create(make_mandate())
     assert review(client, "quizas").status_code == 422
-    response = client.post(
-        f"/mandates/{MANDATE_ID}/approve_escalation", json={"decision": "approve"}
-    )
+    response = client.post(f"/mandates/{MANDATE_ID}/approve_escalation", json={"decision": "approve"})
     assert response.status_code == 422

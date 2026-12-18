@@ -23,19 +23,21 @@ Expiración: se DERIVA al leer (un mandato activo cuyo expires_at pasó se ve
 "expired") y no se escribe. Así restaurar un backup no "des-expira" nada y el
 resultado es el mismo que cuando se guardaba en memoria.
 """
+
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from core.db import read_tx, write_tx, write_tx_or
-from core.db_schema import mandate_creation_nonces as NONCES
-from core.db_schema import mandate_periods as PERIODS
-from core.db_schema import mandate_signers as SIGNERS
-from core.db_schema import mandates as MANDATES_TABLE
+from core.db_schema import (
+    mandate_creation_nonces as NONCES,
+    mandate_periods as PERIODS,
+    mandate_signers as SIGNERS,
+    mandates as MANDATES_TABLE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,16 +47,16 @@ logger = logging.getLogger(__name__)
 
 def _utcnow() -> datetime:
     """Reloj del almacén (expiración, periodos). Los tests lo sustituyen: sin esperas reales."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _stamp(moment: datetime) -> str:
     """Instante para columnas que se COMPARAN como texto: siempre UTC y con
     microsegundos, para que el orden lexicográfico sea el cronológico."""
-    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def _normalize_owner(owner_email: Optional[str]) -> Optional[str]:
+def _normalize_owner(owner_email: str | None) -> str | None:
     if owner_email is None:
         return None
     normalized = owner_email.strip().lower()
@@ -95,28 +97,36 @@ def _apply_live_expiry(record: dict) -> None:
     if live_state["status"] != "active" or not isinstance(expires_at, str) or not expires_at:
         return
     try:
-        expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        expiry = datetime.fromisoformat(expires_at)  # 3.11+: acepta la "Z" de UTC
     except ValueError:
         return
     if expiry.tzinfo is None:
-        expiry = expiry.replace(tzinfo=timezone.utc)
+        expiry = expiry.replace(tzinfo=UTC)
     if _utcnow() > expiry:
         live_state["status"] = "expired"
         if "status" in record["mandate"]:
             record["mandate"]["status"] = "EXPIRED"
 
 
-def _load(connection, mandate_id: str) -> Optional[dict]:
+def _load(connection, mandate_id: str) -> dict | None:
     row = connection.execute(select(MANDATES_TABLE).where(MANDATES_TABLE.c.mandate_id == mandate_id)).first()
     return _record(row) if row is not None else None
 
 
-def _insert_mandate(connection, mandate_id: str, document: dict, owner: Optional[str], signer: dict) -> None:
+def _insert_mandate(connection, mandate_id: str, document: dict, owner: str | None, signer: dict) -> None:
     live_state = _new_live_state()
-    connection.execute(insert(MANDATES_TABLE).values(
-        mandate_id=mandate_id, owner_email=owner, document=_dump(document), status=live_state["status"],
-        uses_count=0, amount_spent_cents=0, revoked_at=None, created_at=_stamp(_utcnow()),
-    ))
+    connection.execute(
+        insert(MANDATES_TABLE).values(
+            mandate_id=mandate_id,
+            owner_email=owner,
+            document=_dump(document),
+            status=live_state["status"],
+            uses_count=0,
+            amount_spent_cents=0,
+            revoked_at=None,
+            created_at=_stamp(_utcnow()),
+        )
+    )
     connection.execute(insert(SIGNERS).values(mandate_id=mandate_id, **_signer_columns(signer)))
 
 
@@ -127,33 +137,43 @@ def _signer_columns(signer: dict) -> dict:
 def mandate_exists(mandate_id: str) -> bool:
     """¿Existe el mandato? Sin cargarlo: para decidir 404 antes de evaluar propiedad."""
     with read_tx() as connection:
-        return connection.execute(
-            select(MANDATES_TABLE.c.mandate_id).where(MANDATES_TABLE.c.mandate_id == mandate_id)
-        ).first() is not None
+        return (
+            connection.execute(
+                select(MANDATES_TABLE.c.mandate_id).where(MANDATES_TABLE.c.mandate_id == mandate_id)
+            ).first()
+            is not None
+        )
 
 
-def get_mandate_signer(mandate_id: str) -> Optional[dict]:
+def get_mandate_signer(mandate_id: str) -> dict | None:
     """Registro del firmante del mandato, o None si no hay."""
     with read_tx() as connection:
         row = connection.execute(select(SIGNERS).where(SIGNERS.c.mandate_id == mandate_id)).first()
     if row is None:
         return None
-    return {"kind": row.kind, "key_id": row.key_id, "public_key": row.public_key,
-            "message_hash": row.message_hash, "signed_at": row.signed_at}
+    return {
+        "kind": row.kind,
+        "key_id": row.key_id,
+        "public_key": row.public_key,
+        "message_hash": row.message_hash,
+        "signed_at": row.signed_at,
+    }
 
 
-def mandate_ids_owned_by(owner_email: Optional[str]) -> set:
+def mandate_ids_owned_by(owner_email: str | None) -> set:
     """Ids de los mandatos cuyo dueño es `owner_email` (vacío si no hay dueño)."""
     owner = _normalize_owner(owner_email)
     if owner is None:
         return set()
     with read_tx() as connection:
-        return set(connection.execute(
-            select(MANDATES_TABLE.c.mandate_id).where(MANDATES_TABLE.c.owner_email == owner)
-        ).scalars())
+        return set(
+            connection.execute(
+                select(MANDATES_TABLE.c.mandate_id).where(MANDATES_TABLE.c.owner_email == owner)
+            ).scalars()
+        )
 
 
-def get_mandate_owner(mandate_id: str) -> Optional[str]:
+def get_mandate_owner(mandate_id: str) -> str | None:
     """Email del dueño del mandato, o None si no tiene dueño registrado (o no existe)."""
     with read_tx() as connection:
         return connection.execute(
@@ -196,7 +216,7 @@ class MandateStore:
 mandate_store = MandateStore()
 
 
-def list_mandates(owner_email: Optional[str]) -> list:
+def list_mandates(owner_email: str | None) -> list:
     """Registros {mandate, live_state} de los mandatos de `owner_email`, en orden de
     alta. None = todos (solo para un admin; lo decide quien llama)."""
     query = select(MANDATES_TABLE).order_by(MANDATES_TABLE.c.created_at, MANDATES_TABLE.c.mandate_id)
@@ -211,7 +231,9 @@ def list_mandates(owner_email: Optional[str]) -> list:
         except (TypeError, ValueError, KeyError, AttributeError):
             # 7.3: un registro ilegible (documento corrupto en la base) no tumba la lista
             # entera. Se omite y queda en el log con su id (nada personal).
-            logger.warning("mandate %s skipped from the listing: stored document is unreadable", row.mandate_id)
+            logger.warning(
+                "mandate %s skipped from the listing: stored document is unreadable", row.mandate_id
+            )
     return records
 
 
@@ -221,13 +243,22 @@ def count_mandates_signed_with(owner_email: str, key_id: str) -> int:
     owner = _normalize_owner(owner_email)
     with read_tx() as connection:
         return connection.execute(
-            select(func.count()).select_from(SIGNERS.join(MANDATES_TABLE, SIGNERS.c.mandate_id == MANDATES_TABLE.c.mandate_id))
-            .where(and_(SIGNERS.c.kind == "human", SIGNERS.c.key_id == key_id, MANDATES_TABLE.c.owner_email == owner,
-                        MANDATES_TABLE.c.status.in_(("active", "paused"))))
+            select(func.count())
+            .select_from(SIGNERS.join(MANDATES_TABLE, SIGNERS.c.mandate_id == MANDATES_TABLE.c.mandate_id))
+            .where(
+                and_(
+                    SIGNERS.c.kind == "human",
+                    SIGNERS.c.key_id == key_id,
+                    MANDATES_TABLE.c.owner_email == owner,
+                    MANDATES_TABLE.c.status.in_(("active", "paused")),
+                )
+            )
         ).scalar_one()
 
 
-def create_human_signed_mandate(mandate: dict, signer: dict, owner_email: str, nonce: str, created_at: datetime) -> dict:
+def create_human_signed_mandate(
+    mandate: dict, signer: dict, owner_email: str, nonce: str, created_at: datetime
+) -> dict:
     """Guarda un mandato YA verificado por core/signed_mandates (kind=human).
 
     Atómico en UNA transacción: el anti-replay del nonce y la unicidad del mandate_id
@@ -250,12 +281,19 @@ def create_human_signed_mandate(mandate: dict, signer: dict, owner_email: str, n
         ).first()
         if used is not None:
             raise ValueError("This nonce was already used to create another mandate (replay).")
-        connection.execute(insert(NONCES).values(
-            owner_email=owner, nonce=nonce, created_at=_stamp(created_at),
-            expires_at=_stamp(created_at + MAX_AGE + MAX_CLOCK_SKEW),
-        ))
+        connection.execute(
+            insert(NONCES).values(
+                owner_email=owner,
+                nonce=nonce,
+                created_at=_stamp(created_at),
+                expires_at=_stamp(created_at + MAX_AGE + MAX_CLOCK_SKEW),
+            )
+        )
         _insert_mandate(connection, mandate_id, mandate, owner, signer)
-        return _load(connection, mandate_id)
+        created = _load(connection, mandate_id)
+        if created is None:  # recién insertado en esta transacción: imposible; fail-closed (rollback)
+            raise RuntimeError(f"Mandate {mandate_id} was not readable after inserting it.")
+        return created
 
 
 def get_mandate(mandate_id: str) -> dict | None:
@@ -271,7 +309,7 @@ def revoke_mandate(mandate_id: str) -> dict | None:
         connection.execute(
             update(MANDATES_TABLE)
             .where(and_(MANDATES_TABLE.c.mandate_id == mandate_id, MANDATES_TABLE.c.status != "revoked"))
-            .values(status="revoked", revoked_at=datetime.now(timezone.utc).isoformat())
+            .values(status="revoked", revoked_at=datetime.now(UTC).isoformat())
         )
         return _load(connection, mandate_id)
 
@@ -284,7 +322,9 @@ def _period_of(connection, mandate_id: str) -> dict:
     """Uso del mes en curso (ceros si aún no hay fila para este mes)."""
     month = _current_month()
     row = connection.execute(
-        select(PERIODS.c.uses, PERIODS.c.spent_cents).where(and_(PERIODS.c.mandate_id == mandate_id, PERIODS.c.month == month))
+        select(PERIODS.c.uses, PERIODS.c.spent_cents).where(
+            and_(PERIODS.c.mandate_id == mandate_id, PERIODS.c.month == month)
+        )
     ).first()
     return {"month": month, "uses": row.uses if row else 0, "spent_cents": row.spent_cents if row else 0}
 
@@ -297,16 +337,22 @@ def period_usage(mandate_id: str) -> dict:
 
 def _consume(connection, mandate_id: str, amount_cents: int, period: dict) -> None:
     connection.execute(
-        update(MANDATES_TABLE).where(MANDATES_TABLE.c.mandate_id == mandate_id).values(
+        update(MANDATES_TABLE)
+        .where(MANDATES_TABLE.c.mandate_id == mandate_id)
+        .values(
             uses_count=MANDATES_TABLE.c.uses_count + 1,
             amount_spent_cents=MANDATES_TABLE.c.amount_spent_cents + amount_cents,
         )
     )
-    statement = sqlite_insert(PERIODS).values(mandate_id=mandate_id, month=period["month"], uses=1, spent_cents=amount_cents)
-    connection.execute(statement.on_conflict_do_update(
-        index_elements=["mandate_id", "month"],
-        set_={"uses": PERIODS.c.uses + 1, "spent_cents": PERIODS.c.spent_cents + amount_cents},
-    ))
+    statement = sqlite_insert(PERIODS).values(
+        mandate_id=mandate_id, month=period["month"], uses=1, spent_cents=amount_cents
+    )
+    connection.execute(
+        statement.on_conflict_do_update(
+            index_elements=["mandate_id", "month"],
+            set_={"uses": PERIODS.c.uses + 1, "spent_cents": PERIODS.c.spent_cents + amount_cents},
+        )
+    )
 
 
 def _reservation_pause() -> None:
@@ -315,7 +361,7 @@ def _reservation_pause() -> None:
     BEGIN IMMEDIATE no hay carrera."""
 
 
-def reserve_purchase(mandate_id: str, amount_cents: int, constraints: dict) -> Optional[str]:
+def reserve_purchase(mandate_id: str, amount_cents: int, constraints: dict) -> str | None:
     """VERIFICAR Y CONSUMIR en una sola operación atómica (5.2).
 
     Dentro de una transacción BEGIN IMMEDIATE vuelve a mirar el estado VIVO (no la
@@ -373,4 +419,3 @@ def apply_approved_purchase(mandate_id: str, amount_cents: int, *, connection=No
             return None
         _consume(conn, mandate_id, amount_cents, _period_of(conn, mandate_id))
         return _load(conn, mandate_id)
-

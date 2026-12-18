@@ -14,8 +14,9 @@ Append-only EN LA BASE (no solo en el código), con triggers:
 Límite honesto: quien tenga escritura sobre el archivo puede borrar los triggers y
 reescribir todo; eso lo cubre el modelo de amenazas (12.1), no la base.
 """
-from alembic import op
+
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0002_ledger_and_runtime_state"
 down_revision = "0001_mandates_and_keys"
@@ -41,7 +42,9 @@ def upgrade() -> None:
         sa.Column("details", sa.Text, nullable=False),
         sa.Column("signature", sa.Text, nullable=True),
         sa.CheckConstraint("idx >= 0", name="ck_audit_ledger_idx"),
-        sa.CheckConstraint("length(hash) = 64 AND length(prev_hash) = 64", name="ck_audit_ledger_hash_length"),
+        sa.CheckConstraint(
+            "length(hash) = 64 AND length(prev_hash) = 64", name="ck_audit_ledger_hash_length"
+        ),
     )
     op.create_index("ix_audit_ledger_mandate_id", "audit_ledger", ["mandate_id"])
     op.create_index("ix_audit_ledger_attempt_id", "audit_ledger", ["attempt_id"])
@@ -53,7 +56,9 @@ def upgrade() -> None:
         sa.Column("last_hash", sa.Text, nullable=False),
         sa.CheckConstraint("id = 1", name="ck_ledger_head_single_row"),
     )
-    op.execute(f"INSERT INTO ledger_head (id, last_idx, last_hash) VALUES (1, -1, '{GENESIS_HASH}')")
+    # GENESIS_HASH es una constante del módulo (64 ceros), no un dato de entrada; la
+    # migración ya está aplicada en bases existentes y su SQL no se reescribe.
+    op.execute(f"INSERT INTO ledger_head (id, last_idx, last_hash) VALUES (1, -1, '{GENESIS_HASH}')")  # noqa: S608
 
     op.execute("""
         CREATE TRIGGER audit_ledger_no_update BEFORE UPDATE ON audit_ledger
@@ -127,8 +132,14 @@ def downgrade() -> None:
     op.drop_table("disputes")
     op.drop_table("escalation_decisions")
     op.drop_table("attempt_nonces")
-    for trigger in ("ledger_head_no_delete", "ledger_head_only_advances", "audit_ledger_advance_head",
-                    "audit_ledger_extends_head", "audit_ledger_no_delete", "audit_ledger_no_update"):
+    for trigger in (
+        "ledger_head_no_delete",
+        "ledger_head_only_advances",
+        "audit_ledger_advance_head",
+        "audit_ledger_extends_head",
+        "audit_ledger_no_delete",
+        "audit_ledger_no_update",
+    ):
         op.execute(f"DROP TRIGGER IF EXISTS {trigger}")
     op.drop_table("ledger_head")
     op.drop_table("audit_ledger")

@@ -6,3 +6,6 @@ dist/
 
 # Caché de Vite (7.3): se regenera sola; nunca al repo.
 .vite/
+
+# Reportes de cobertura de Vitest (8.2).
+coverage/

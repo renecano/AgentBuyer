@@ -7,6 +7,7 @@ Los vectores se leen de dos formas: con parse_float=Decimal (lo que hará el bac
 en el 3.3, sin flotantes) y con floats normales (json por defecto). Ambas deben dar
 los mismos centavos y los mismos bytes.
 """
+
 import copy
 import json
 from decimal import Decimal
@@ -54,6 +55,7 @@ def test_purpose_es_el_de_la_spec_y_distinto_del_registro():
 
 # ── Bytes y firma exactos ───────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("document", PARSERS)
 @pytest.mark.parametrize("name", [vector["name"] for vector in SHARED["vectors"]])
 def test_vector_bytes_y_firma_exactos(document, name):
@@ -72,8 +74,17 @@ def test_el_payload_es_exactamente_el_mensaje_canonico():
     payload = mandate_signing_payload(**copy.deepcopy(vector["inputs"]))
     assert canonicalize(payload).decode("utf-8") == vector["expected_message"]
     assert sorted(payload) == [
-        "agent_id", "constraints", "created_at", "expires_at", "key_id", "mandate_id",
-        "nonce", "owner", "public_key", "purpose", "search_fields",
+        "agent_id",
+        "constraints",
+        "created_at",
+        "expires_at",
+        "key_id",
+        "mandate_id",
+        "nonce",
+        "owner",
+        "public_key",
+        "purpose",
+        "search_fields",
     ]
 
 
@@ -85,6 +96,7 @@ def test_la_entrada_no_se_modifica():
 
 
 # ── Inválidos ───────────────────────────────────────────────────────────────
+
 
 @pytest.mark.parametrize("document", PARSERS)
 @pytest.mark.parametrize("name", [entry["name"] for entry in SHARED["invalid"]])
@@ -109,6 +121,7 @@ def test_trim_usa_el_conjunto_compartido():
 
 # ── Centavos sin flotantes ──────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("document", PARSERS)
 @pytest.mark.parametrize("index", range(len(SHARED["amount_cases"])))
 def test_amount_cases_compartidos(document, index):
@@ -120,24 +133,44 @@ def test_amount_cases_compartidos(document, index):
         assert to_cents(case["input"], "amount") == case["cents"]
 
 
-@pytest.mark.parametrize("value, cents", [
-    (150, 15000), (150.1, 15010), (Decimal("150.10"), 15010), ("150.10", 15010),
-    (Decimal("1E+2"), 10000), (Decimal("0E+999999999"), 0),
-])
+@pytest.mark.parametrize(
+    "value, cents",
+    [
+        (150, 15000),
+        (150.1, 15010),
+        (Decimal("150.10"), 15010),
+        ("150.10", 15010),
+        (Decimal("1E+2"), 10000),
+        (Decimal("0E+999999999"), 0),
+    ],
+)
 def test_to_cents_exactos(value, cents):
     assert to_cents(value, "amount") == cents
 
 
-@pytest.mark.parametrize("value", [
-    0.1 + 0.2, Decimal("0.30000000000000004"), Decimal("NaN"), Decimal("Infinity"),
-    float("nan"), float("inf"), Decimal("-0.01"), Decimal("1E-999999999"), 2**60, "150\n", "١٥٠",
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        0.1 + 0.2,
+        Decimal("0.30000000000000004"),
+        Decimal("NaN"),
+        Decimal("Infinity"),
+        float("nan"),
+        float("inf"),
+        Decimal("-0.01"),
+        Decimal("1E-999999999"),
+        2**60,
+        "150\n",
+        "١٥٠",
+    ],
+)
 def test_to_cents_rechaza(value):
     with pytest.raises(MandateMessageError):
         to_cents(value, "amount")
 
 
 # ── Cambiar cualquier campo firmado invalida la firma ───────────────────────
+
 
 def _base():
     inputs = copy.deepcopy(SHARED["vectors"][0]["inputs"])
@@ -229,6 +262,7 @@ def test_cada_entrada_cambia_el_mensaje(path):
 
 # ── Separación de dominio con register-key:v1 ───────────────────────────────
 
+
 def test_una_firma_de_registro_no_verifica_como_mandato():
     registration = json.loads(REGISTRATION_VECTORS_PATH.read_text(encoding="utf-8"))
     reg_vector = registration["vectors"][0]
@@ -240,7 +274,9 @@ def test_una_firma_de_registro_no_verifica_como_mandato():
     # Ni siquiera un mandato con los mismos valores que el registro (pubkey, owner).
     inputs = copy.deepcopy(SHARED["vectors"][0]["inputs"])
     inputs["owner_email"] = reg_vector["inputs"]["owner_email"]
-    assert not verify_ed25519_bytes(PUBLIC, mandate_signing_message(**inputs), reg_vector["expected_signature_hex"])
+    assert not verify_ed25519_bytes(
+        PUBLIC, mandate_signing_message(**inputs), reg_vector["expected_signature_hex"]
+    )
 
 
 def test_una_firma_de_mandato_no_verifica_como_registro():
@@ -248,8 +284,10 @@ def test_una_firma_de_mandato_no_verifica_como_registro():
     mandate_signature = vector["expected_signature_hex"]
     inputs = vector["inputs"]
     as_registration = registration_message(
-        challenge_id=f"chl_{inputs['nonce']}", nonce=inputs["nonce"],
-        owner_email=inputs["owner_email"], public_key=inputs["public_key"],
+        challenge_id=f"chl_{inputs['nonce']}",
+        nonce=inputs["nonce"],
+        owner_email=inputs["owner_email"],
+        public_key=inputs["public_key"],
     )
     assert not verify_ed25519_bytes(PUBLIC, as_registration, mandate_signature)
 

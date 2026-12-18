@@ -2,6 +2,7 @@
 - Programático (core/db.migrate_to_head): recibe la conexión en config.attributes.
 - CLI (`alembic upgrade head`, con alembic.ini en la raíz): usa DATABASE_URL, con
   las mismas reglas que la app (core/db.database_url)."""
+
 from alembic import context
 
 from core.db_schema import metadata

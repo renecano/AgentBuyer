@@ -5,6 +5,7 @@ ver tests/test_key_registration.py): el registro existe y es consultable, pero
 /verify todavía NO lo usa (eso es el paso 3). Los tests de "aditivo" al final lo congelan
 a propósito: cuando el paso 3 invierta la verificación, deben cambiar ahí.
 """
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,8 +22,8 @@ from core.owner_keys import (
     register_key,
     revoke_key,
 )
-from tests.legacy_signing import generate_keypair, sign_payload
 from tests.conftest import TEST_ADMIN_EMAIL, TEST_USER_EMAIL
+from tests.legacy_signing import generate_keypair, sign_payload
 from tests.storage import key_records
 
 OTHER_EMAIL = "someone.else@example.com"
@@ -53,8 +54,11 @@ def bearer(email: str) -> dict:
 # Desde el sub-paso 2.4 registrar exige PRUEBA DE POSESIÓN: estos tests pasan por el
 # flujo real (step-up OTP → challenge → firma) con el helper key_registrar (conftest).
 
+
 def test_register_key_without_token_is_401(client):
-    response = client.post("/keys", json={"public_key": pubkey(), "challenge_id": "chl_x", "signature": "00" * 64})
+    response = client.post(
+        "/keys", json={"public_key": pubkey(), "challenge_id": "chl_x", "signature": "00" * 64}
+    )
 
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
@@ -74,7 +78,8 @@ def test_register_key_with_token_records_it_under_the_token_email(key_registrar)
 def test_body_cannot_choose_the_owner(key_registrar):
     """Mismo principio que los mandatos: la identidad sale del token, no del cuerpo."""
     response, _, key = key_registrar.register(
-        TEST_USER_EMAIL, extra={"owner_email": "attacker@example.com", "owner": "attacker@example.com"},
+        TEST_USER_EMAIL,
+        extra={"owner_email": "attacker@example.com", "owner": "attacker@example.com"},
     )
 
     assert response.status_code == 201
@@ -92,7 +97,8 @@ def test_malformed_public_key_is_rejected(key_registrar, auth_headers, bad_key):
     pubkey, no la falta de campos. Y un formato roto no gasta el challenge."""
     challenge = key_registrar.challenge(auth_headers)
     response = key_registrar.client.post(
-        "/keys", json={"public_key": bad_key, "challenge_id": challenge["challenge_id"], "signature": "00" * 64},
+        "/keys",
+        json={"public_key": bad_key, "challenge_id": challenge["challenge_id"], "signature": "00" * 64},
         headers=auth_headers,
     )
 
@@ -132,7 +138,7 @@ def test_same_key_twice_for_the_same_owner_is_idempotent(key_registrar):
 def test_a_key_already_registered_by_another_account_is_409(key_registrar):
     """Aun CON prueba de posesión válida (esta cuenta tiene la privada), una pubkey
     pertenece a una sola cuenta."""
-    first, private_key, key = key_registrar.register(OTHER_EMAIL)
+    first, private_key, _key = key_registrar.register(OTHER_EMAIL)
     assert first.status_code == 201
 
     response, _, _ = key_registrar.register(TEST_USER_EMAIL, private_key)
@@ -152,6 +158,7 @@ def test_token_email_is_normalized_like_mandate_owners(key_registrar):
 
 
 # ── GET /keys ───────────────────────────────────────────────────────────────
+
 
 def test_list_keys_without_token_is_401(client):
     assert client.get("/keys").status_code == 401
@@ -176,6 +183,7 @@ def test_list_keys_is_empty_for_an_account_without_keys(client, auth_headers):
 
 
 # ── Helpers del registro ────────────────────────────────────────────────────
+
 
 def test_several_keys_per_owner_coexist_in_registration_order():
     first, second = pubkey(), pubkey()
@@ -254,14 +262,19 @@ def test_only_a_registered_key_of_the_owner_can_create_a_mandate(client, auth_he
     la llave registrada del titular autoriza (tests/test_signed_mandates.py)."""
     priv, pub = generate_keypair()
     constraints = {
-        "max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-        "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
+        "max_amount_per_purchase": 150,
+        "allowed_categories": ["travel.flights"],
+        "allowed_merchants": ["mch_vuelaya"],
+        "max_uses": 3,
         "conditions": [{"type": "price_below", "value": 150}],
     }
     mandate = {
-        "mandate_id": "mnd_unregistered_key", "human": {"id": "hum_k", "display_name": "K"},
-        "agent": {"id": "agt_saturday"}, "constraints": constraints,
-        "human_pubkey": pub, "signature": sign_payload(priv, constraints),
+        "mandate_id": "mnd_unregistered_key",
+        "human": {"id": "hum_k", "display_name": "K"},
+        "agent": {"id": "agt_saturday"},
+        "constraints": constraints,
+        "human_pubkey": pub,
+        "signature": sign_payload(priv, constraints),
     }
     assert client.post("/mandates", json=mandate, headers=auth_headers).status_code == 422
     assert mandate_store.get_mandate("mnd_unregistered_key") is None

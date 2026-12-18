@@ -142,14 +142,15 @@ export async function signBytes(privateKey: CryptoKey, bytes: Uint8Array<ArrayBu
 function promisify<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    // request.error puede ser null: rechazar con null perdería el motivo.
+    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed."));
   });
 }
 
 function transactionDone(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error ?? new Error("Keystore transaction failed."));
     transaction.onabort = () => reject(transaction.error ?? new Error("Keystore transaction aborted."));
   });
 }
@@ -161,16 +162,16 @@ function openKeystore(): Promise<IDBDatabase> {
       request.result.createObjectStore(KEYSTORE_STORE, { keyPath: "email" });
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error ?? new Error("The keystore could not be opened."));
     request.onblocked = () => reject(new Error("The keystore is blocked by another open tab."));
   });
 }
 
 /** Abre, usa y SIEMPRE cierra la conexión (no dejar conexiones colgadas que bloqueen upgrades). */
-async function withKeystore<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {
+async function withKeystore<T>(operation: (db: IDBDatabase) => Promise<T>): Promise<T> {
   const db = await openKeystore();
   try {
-    return await use(db);
+    return await operation(db);
   } finally {
     db.close();
   }
@@ -194,7 +195,7 @@ export async function requestPersistentStorage(): Promise<PersistResult> {
 
 function readRecord(normalizedEmail: string): Promise<LocalKeyRecord | null> {
   return withKeystore(async (db) => {
-    const record = await promisify(db.transaction(KEYSTORE_STORE, "readonly").objectStore(KEYSTORE_STORE).get(normalizedEmail));
+    const record: unknown = await promisify(db.transaction(KEYSTORE_STORE, "readonly").objectStore(KEYSTORE_STORE).get(normalizedEmail));
     return (record as LocalKeyRecord | undefined) ?? null;
   });
 }

@@ -1,12 +1,13 @@
 """La clave de firma de desarrollo es inutilizable fuera de AUTH_DEV_MODE=true,
 por construcción: la app no arranca y no se emite ni valida ningún token."""
+
 import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 import api.auth as auth_api
-import core.auth_tokens as auth_tokens
 from api.main import app
+from core import auth_tokens
 from core.auth_tokens import (
     ISSUER,
     TokenConfigError,
@@ -29,15 +30,18 @@ def set_dev_mode(monkeypatch, value):
 
 # ── Producción: sin JWT_SECRET válido la app no arranca ─────────────────────
 
+
 @pytest.mark.parametrize("dev_mode", NOT_DEV_MODE)
 def test_app_refuses_to_start_without_secret_outside_dev_mode(monkeypatch, caplog, dev_mode):
     monkeypatch.delenv("JWT_SECRET")
     set_dev_mode(monkeypatch, dev_mode)
 
-    with caplog.at_level("CRITICAL", logger="agentbuyer.startup"):
-        with pytest.raises(TokenConfigError):
-            with TestClient(app):
-                pass
+    with (
+        caplog.at_level("CRITICAL", logger="agentbuyer.startup"),
+        pytest.raises(TokenConfigError),
+        TestClient(app),
+    ):
+        pass
 
     message = caplog.text
     assert "cannot start" in message
@@ -50,16 +54,14 @@ def test_app_refuses_to_start_with_short_secret_even_in_dev_mode(monkeypatch, de
     monkeypatch.setenv("JWT_SECRET", "x" * 31)
     set_dev_mode(monkeypatch, dev_mode)
 
-    with pytest.raises(TokenConfigError, match="32"):
-        with TestClient(app):
-            pass
+    with pytest.raises(TokenConfigError, match="32"), TestClient(app):
+        pass
 
 
 def test_app_refuses_to_start_with_invalid_ttl(monkeypatch):
     monkeypatch.setenv("JWT_TTL_SECONDS", "0")
-    with pytest.raises(TokenConfigError, match="JWT_TTL_SECONDS"):
-        with TestClient(app):
-            pass
+    with pytest.raises(TokenConfigError, match="JWT_TTL_SECONDS"), TestClient(app):
+        pass
 
 
 def test_token_creation_and_validation_rejected_without_secret_outside_dev_mode(monkeypatch):
@@ -87,6 +89,7 @@ def test_app_starts_with_valid_secret():
 
 # ── Desarrollo: AUTH_DEV_MODE=true sin JWT_SECRET usa la clave de dev ───────
 
+
 def test_dev_mode_without_secret_starts_and_issues_dev_signed_tokens(monkeypatch, caplog):
     monkeypatch.delenv("JWT_SECRET")
     monkeypatch.setenv("AUTH_DEV_MODE", "true")
@@ -94,12 +97,13 @@ def test_dev_mode_without_secret_starts_and_issues_dev_signed_tokens(monkeypatch
     monkeypatch.setattr(auth_api, "otp_service", EmailOtpService())
     monkeypatch.setattr(auth_api, "send_verification_email", lambda email, code, ttl_seconds: False)
 
-    with caplog.at_level("WARNING", logger="core.auth_tokens"):
-        with TestClient(app) as client:
-            code = client.post("/auth/email/start", json={"email": EMAIL}).json()["code_demo"]
-            body = client.post("/auth/email/check", json={"email": EMAIL, "code": code}).json()
+    with caplog.at_level("WARNING", logger="core.auth_tokens"), TestClient(app) as client:
+        code = client.post("/auth/email/start", json={"email": EMAIL}).json()["code_demo"]
+        body = client.post("/auth/email/check", json={"email": EMAIL, "code": code}).json()
 
-    claims = jwt.decode(body["access_token"], auth_tokens._DEV_ONLY_SECRET, algorithms=["HS256"], issuer=ISSUER)
+    claims = jwt.decode(
+        body["access_token"], auth_tokens._DEV_ONLY_SECRET, algorithms=["HS256"], issuer=ISSUER
+    )
     assert claims["sub"] == EMAIL and claims["role"] == "user"
     assert decode_access_token(body["access_token"])["sub"] == EMAIL
     assert "DEVELOPMENT" in caplog.text  # la advertencia existente se sigue emitiendo

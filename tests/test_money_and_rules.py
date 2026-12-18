@@ -1,6 +1,7 @@
 """Paso 5.1 por HTTP: dinero en centavos de punta a punta, estados que no compran y
 el agente que no intenta lo que no cabe. (Las reglas puras del engine y la gramática
 están en engine/tests/test_evaluator.py.)"""
+
 import json
 
 import pytest
@@ -29,17 +30,21 @@ def client(monkeypatch):
 
 @pytest.fixture()
 def mine(signed_poster) -> str:
-    signed_poster.create({
-        "mandate_id": "mnd_money",
-        "human": {"id": "hum_x", "display_name": "X"},
-        "agent": {"id": "agt_saturday"},
-        "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
-        "constraints": {
-            "max_amount_per_purchase": "150", "allowed_categories": ["travel.flights"],
-            "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
-            "conditions": [{"type": "price_below", "value": "140"}],
-        },
-    })
+    signed_poster.create(
+        {
+            "mandate_id": "mnd_money",
+            "human": {"id": "hum_x", "display_name": "X"},
+            "agent": {"id": "agt_saturday"},
+            "search_fields": {"origin": "BUE", "destination": "COR", "departure_date": "2026-12-05"},
+            "constraints": {
+                "max_amount_per_purchase": "150",
+                "allowed_categories": ["travel.flights"],
+                "allowed_merchants": ["mch_vuelaya"],
+                "max_uses": 3,
+                "conditions": [{"type": "price_below", "value": "140"}],
+            },
+        }
+    )
     return "mnd_money"
 
 
@@ -48,17 +53,37 @@ def headers() -> dict:
 
 
 def attempt(mandate_id: str, attempt_id: str, cents: int) -> dict:
-    return {"attempt_id": attempt_id, "mandate_id": mandate_id, "presented_by_agent": "agt_saturday",
-            "purchase": {"merchant_id": "mch_vuelaya", "category": "travel.flights", "amount_cents": cents,
-                         "currency": "USD", "metadata": {"price_cents": cents}}}
+    return {
+        "attempt_id": attempt_id,
+        "mandate_id": mandate_id,
+        "presented_by_agent": "agt_saturday",
+        "purchase": {
+            "merchant_id": "mch_vuelaya",
+            "category": "travel.flights",
+            "amount_cents": cents,
+            "currency": "USD",
+            "metadata": {"price_cents": cents},
+        },
+    }
 
 
 def offers(*prices) -> str:
-    return json.dumps([{"merchant": "VuelaYa", "price": price, "currency": "USD", "details": f"offer {price}",
-                        "url": f"https://vuelaya.example/{index}"} for index, price in enumerate(prices)])
+    return json.dumps(
+        [
+            {
+                "merchant": "VuelaYa",
+                "price": price,
+                "currency": "USD",
+                "details": f"offer {price}",
+                "url": f"https://vuelaya.example/{index}",
+            }
+            for index, price in enumerate(prices)
+        ]
+    )
 
 
 # ── Dinero exacto ───────────────────────────────────────────────────────────
+
 
 def test_signed_mandate_is_stored_in_cents(client, mine):
     constraints = stored_document(mine)["constraints"]
@@ -85,18 +110,25 @@ def test_verify_rejects_amounts_that_are_not_positive_integer_cents(client, mine
 def test_apply_approved_purchase_refuses_anything_but_positive_cents(client, mine, amount):
     with pytest.raises(ValueError):
         apply_approved_purchase(mine, amount)
-    assert live_state(mine) == {"status": "active", "uses_count": 0, "amount_spent_cents": 0, "revoked_at": None}
-
+    assert live_state(mine) == {
+        "status": "active",
+        "uses_count": 0,
+        "amount_spent_cents": 0,
+        "revoked_at": None,
+    }
 
 
 # ── Solo un mandato ACTIVO compra (ambas líneas) ────────────────────────────
+
 
 def test_paused_mandate_is_rejected_on_the_react_line(client, mine):
     """Antes del 5.1, /verify solo miraba revoked/expired: un mandato PAUSADO aprobaba."""
     assert client.post(f"/mandates/{mine}/pause", headers=headers()).status_code == 200
     result = verify_as_service(client, attempt(mine, "att_paused", 10000)).json()
     assert result["verdict"] == "REJECT"
-    assert next(check for check in result["checks"] if check["rule"] == "status")["detail"] == "mandate paused"
+    assert (
+        next(check for check in result["checks"] if check["rule"] == "status")["detail"] == "mandate paused"
+    )
     assert live_state(mine)["uses_count"] == 0
 
     assert client.post(f"/mandates/{mine}/resume", headers=headers()).status_code == 200
@@ -105,6 +137,7 @@ def test_paused_mandate_is_rejected_on_the_react_line(client, mine):
 
 # ── El agente no intenta lo que no cabe ─────────────────────────────────────
 
+
 def test_agent_does_not_attempt_when_no_offer_fits(client, mine, monkeypatch):
     """Antes: si ninguna oferta cabía, el agente intentaba igual la más barata."""
     monkeypatch.setattr(merchant_search, "_call_web_search", lambda prompt: offers(160, 200))
@@ -112,7 +145,9 @@ def test_agent_does_not_attempt_when_no_offer_fits(client, mine, monkeypatch):
 
     assert run["no_fit"] is True and run["selected_flight"] is None and run["purchase_completed"] is False
     assert "attempt" not in run and "verification" not in run
-    assert [event["type"] for event in get_trail_events(mandate_id=mine) if event["type"] == "verification"] == []
+    assert [
+        event["type"] for event in get_trail_events(mandate_id=mine) if event["type"] == "verification"
+    ] == []
     assert [offer["price_cents"] for offer in run["flights_seen"]] == [16000, 20000]
 
 

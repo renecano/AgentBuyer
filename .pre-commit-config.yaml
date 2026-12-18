@@ -1,0 +1,28 @@
+# Opcional (8.2): `pip install pre-commit && pre-commit install`. Hooks LOCALES: usan las
+# herramientas ya fijadas en requirements-dev.txt y frontend/package-lock.json, así que
+# no traen dependencias nuevas ni versiones distintas de las del CI.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format --check
+        entry: ruff format --check --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: eslint
+        name: eslint (frontend)
+        entry: bash -c "cd frontend && npx eslint --max-warnings 0 ."
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js)$
+        pass_filenames: false

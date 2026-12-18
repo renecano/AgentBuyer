@@ -1,8 +1,8 @@
 import ast
-from typing import Any, Dict, Set
+from typing import Any
 
 # Allowed AST node types for safe condition evaluation (fail-closed sandbox)
-ALLOWED_NODES: Set[type] = {
+ALLOWED_NODES: set[type] = {
     ast.Expression,
     ast.BoolOp,
     ast.And,
@@ -35,7 +35,6 @@ ALLOWED_NODES: Set[type] = {
 
 class SecurityException(Exception):
     """Raised when an expression contains illegal or dangerous AST constructs."""
-    pass
 
 
 # Límites contra DoS (5.1): una condición la escribe una persona en un mandato; no
@@ -63,7 +62,7 @@ class SafeConditionEvaluator(ast.NodeVisitor):
     Guarantees no arbitrary code execution (no function calls, no attribute lookups, no imports).
     """
 
-    def __init__(self, context: Dict[str, Any]):
+    def __init__(self, context: dict[str, Any]):
         self.context = context
 
     def generic_visit(self, node: ast.AST):
@@ -114,9 +113,12 @@ class SafeConditionEvaluator(ast.NodeVisitor):
         elif isinstance(node.op, ast.Mult):
             # 'a' * 999999999 o [0] * 10**9: se acota el tamaño ANTES de construirlo.
             for sequence, times in ((left, right), (right, left)):
-                if isinstance(sequence, (str, list, tuple)) and isinstance(times, int):
-                    if len(sequence) * max(times, 0) > MAX_SEQUENCE_LENGTH:
-                        raise SecurityException("Sequence repetition exceeds the allowed size.")
+                if (
+                    isinstance(sequence, (str, list, tuple))
+                    and isinstance(times, int)
+                    and len(sequence) * max(times, 0) > MAX_SEQUENCE_LENGTH
+                ):
+                    raise SecurityException("Sequence repetition exceeds the allowed size.")
             return left * right
         elif isinstance(node.op, ast.Div):
             return left / right
@@ -188,7 +190,7 @@ class SafeConditionEvaluator(ast.NodeVisitor):
         raise SecurityException(f"Unsupported comparison operator: {type(op).__name__}")
 
 
-def parse_and_evaluate(expr_str: str, context: Dict[str, Any]) -> bool:
+def parse_and_evaluate(expr_str: str, context: dict[str, Any]) -> bool:
     """
     Parses a string expression and evaluates it in a sandboxed AST visitor.
     Fails closed (returns False) on any syntax error or security violation.
@@ -208,6 +210,6 @@ def parse_and_evaluate(expr_str: str, context: Dict[str, Any]) -> bool:
         evaluator = SafeConditionEvaluator(context)
         result = evaluator.visit(parsed_tree)
         return bool(result)
-    except Exception:
+    except Exception:  # noqa: BLE001 — fail-closed (R3)
         # Fail closed on any parse or runtime evaluation error
         return False

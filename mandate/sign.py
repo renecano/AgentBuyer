@@ -9,8 +9,9 @@
 del producto: solo los usaban la línea estricta y el seed. Los tests que fabrican una
 firma "legada" para probar que el sistema NO la acepta usan tests/legacy_signing.py.
 """
+
 import json
-from typing import Any, Tuple
+from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -21,10 +22,10 @@ ED25519_KEY_HEX_LENGTH = 64  # 32 bytes en hex (llave privada o pública)
 
 def canonical_json(data: Any) -> bytes:
     """Serializes data to canonical JSON (sorted keys, no whitespace) for signature stability."""
-    return json.dumps(data, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def generate_keypair() -> Tuple[str, str]:
+def generate_keypair() -> tuple[str, str]:
     """Generates an Ed25519 asymmetric signing keypair returning (private_key_hex, public_key_hex)."""
     private_key = ed25519.Ed25519PrivateKey.generate()
     public_key = private_key.public_key()

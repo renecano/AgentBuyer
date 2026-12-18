@@ -19,8 +19,10 @@ Sale con código 0 solo si todo coincidió; con 1 si algo no. Antes este script 
 "✅" fijos e importaba la línea estricta y el emisor "en lenguaje natural", que ya no
 existen (P-08).
 """
+
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import sys
@@ -28,10 +30,9 @@ import tempfile
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
-    try:
+    # Una consola que no admite reconfigurarse sigue con su codificación.
+    with contextlib.suppress(OSError, ValueError):
         sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -40,11 +41,13 @@ sys.path.insert(0, str(ROOT))
 def main() -> int:
     workdir = tempfile.mkdtemp(prefix="agentbuyer-demo-")
     service_key = secrets.token_urlsafe(32)
-    os.environ.update({
-        "AUTH_DEV_MODE": "true",
-        "DATABASE_URL": f"sqlite:///{Path(workdir, 'demo.db').as_posix()}",
-        "SERVICE_API_KEY": service_key,
-    })
+    os.environ.update(
+        {
+            "AUTH_DEV_MODE": "true",
+            "DATABASE_URL": f"sqlite:///{Path(workdir, 'demo.db').as_posix()}",
+            "SERVICE_API_KEY": service_key,
+        }
+    )
     for variable in ("OPENAI_API_KEY", "SMTP_USER", "SMTP_PASS", "JWT_SECRET"):
         os.environ.pop(variable, None)
 
@@ -70,26 +73,45 @@ def main() -> int:
             record = sign_mandate(api, person, mandate_id="mnd_demo_run")
             mandate_id = record["mandate"]["mandate_id"]
             limit = record["mandate"]["constraints"]["max_amount_per_purchase_cents"] / 100
-            step("Mandate signed by its cardholder", record["live_state"]["status"] == "active",
-                 f"{mandate_id}, limit ${limit:.2f}, status {record['live_state']['status']}")
+            step(
+                "Mandate signed by its cardholder",
+                record["live_state"]["status"] == "active",
+                f"{mandate_id}, limit ${limit:.2f}, status {record['live_state']['status']}",
+            )
 
-            for name, cents, expected in (("A $120 purchase within the mandate", 12000, "APPROVE"),
-                                          ("A $400 purchase over the limit", 40000, "ESCALATE")):
+            for name, cents, expected in (
+                ("A $120 purchase within the mandate", 12000, "APPROVE"),
+                ("A $400 purchase over the limit", 40000, "ESCALATE"),
+            ):
                 result = merchant_verifies(api, service_key, mandate_id, cents)
                 failed = [check["rule"] for check in result["checks"] if not check["pass"]]
-                step(name, result["verdict"] == expected,
-                     f"verdict {result['verdict']} (expected {expected})" + (f"; checks that did not pass: {failed}" if failed else ""))
+                step(
+                    name,
+                    result["verdict"] == expected,
+                    f"verdict {result['verdict']} (expected {expected})"
+                    + (f"; checks that did not pass: {failed}" if failed else ""),
+                )
 
             status, revoked = api.request("POST", f"/mandates/{mandate_id}/revoke", None, person.headers)
-            step("The person revokes the mandate", status == 200 and revoked["live_state"]["status"] == "revoked",
-                 f"HTTP {status}, status {revoked['live_state']['status'] if status == 200 else revoked}")
+            step(
+                "The person revokes the mandate",
+                status == 200 and revoked["live_state"]["status"] == "revoked",
+                f"HTTP {status}, status {revoked['live_state']['status'] if status == 200 else revoked}",
+            )
 
             result = merchant_verifies(api, service_key, mandate_id, 12000)
-            step("A purchase after revoking", result["verdict"] == "REJECT", f"verdict {result['verdict']} (expected REJECT)")
+            step(
+                "A purchase after revoking",
+                result["verdict"] == "REJECT",
+                f"verdict {result['verdict']} (expected REJECT)",
+            )
 
             status, chain = api.request("GET", "/ledger/verify", None, person.headers)
-            step("Audit ledger chain", status == 200 and chain["valid"] is True,
-                 f"{chain['message']} ({chain['total_blocks']} blocks)" if status == 200 else f"HTTP {status}")
+            step(
+                "Audit ledger chain",
+                status == 200 and chain["valid"] is True,
+                f"{chain['message']} ({chain['total_blocks']} blocks)" if status == 200 else f"HTTP {status}",
+            )
     except DemoFlowError as error:
         step("Flow", False, str(error))
     finally:
@@ -98,7 +120,9 @@ def main() -> int:
     failures = [name for name, ok, _ in results if not ok]
     print()
     if failures:
-        print(f"RESULT: FAILED ({len(failures)} of {len(results)} steps did not give the expected result: {', '.join(failures)})")
+        print(
+            f"RESULT: FAILED ({len(failures)} of {len(results)} steps did not give the expected result: {', '.join(failures)})"
+        )
         return 1
     print(f"RESULT: OK ({len(results)} of {len(results)} steps gave the expected result)")
     return 0

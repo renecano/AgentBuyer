@@ -4,6 +4,7 @@ Crear un mandato exige token de persona y registra a quien lo crea como dueño.
 El chequeo de propiedad (assert_can_access_mandate) se testea aquí en aislamiento
 (su aplicación por HTTP está en test_mandate_access.py). Desde el 3.5 todo mandato
 de usuario va firmado por su titular (helper signed_poster)."""
+
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from core import mandate_store
 from core.mandate_store import get_mandate_owner
 from tests.conftest import TEST_ADMIN_EMAIL, TEST_SERVICE_KEY, TEST_USER_EMAIL
 from tests.storage import all_mandate_ids, insert_mandate_without_signer, mandate_exists
+
 
 @pytest.fixture()
 def client():
@@ -29,8 +31,10 @@ def react_payload(mandate_id: str, **extra) -> dict:
         "human": {"id": "hum_owner_test", "display_name": "Test User", "email": "human.in.body@example.com"},
         "agent": {"id": "agt_saturday"},
         "constraints": {
-            "max_amount_per_purchase": 150, "allowed_categories": ["travel.flights"],
-            "allowed_merchants": ["mch_vuelaya"], "max_uses": 3,
+            "max_amount_per_purchase": 150,
+            "allowed_categories": ["travel.flights"],
+            "allowed_merchants": ["mch_vuelaya"],
+            "max_uses": 3,
         },
     }
     payload.update(extra)
@@ -39,17 +43,21 @@ def react_payload(mandate_id: str, **extra) -> dict:
 
 # ── POST /mandates/create ya no existe (3.5, P-02) ──────────────────────────
 
+
 @pytest.mark.parametrize("headers_fixture", ["auth_headers", "admin_headers"])
 def test_mandates_create_route_was_retired(client, request, headers_fixture):
     """Firmaba con llaves "humanas" que guardaba el servidor: se retiró. Ni un usuario
     ni un admin pueden crear mandatos por ahí; el único alta es POST /mandates firmado."""
     headers = request.getfixturevalue(headers_fixture)
-    response = client.post("/mandates/create", json={"human_id": "hum_x", "max_amount_per_tx": 150}, headers=headers)
+    response = client.post(
+        "/mandates/create", json={"human_id": "hum_x", "max_amount_per_tx": 150}, headers=headers
+    )
     assert response.status_code in (404, 405)
     assert all_mandate_ids() == set()  # 7.2: no hay mandatos precargados
 
 
 # ── POST /mandates (el de React): exige token y el dueño sale de ahí ────────
+
 
 def test_react_mandate_without_token_is_401(client):
     response = client.post("/mandates", json=react_payload("mnd_owner_anon"))
@@ -89,7 +97,9 @@ def test_client_cannot_declare_itself_owner_in_body(client, signed_poster, auth_
 
 
 def test_admin_creating_a_react_mandate_owns_it(client, signed_poster, admin_headers):
-    response = signed_poster.post(react_payload("mnd_owner_admin"), email=TEST_ADMIN_EMAIL, headers=admin_headers)
+    response = signed_poster.post(
+        react_payload("mnd_owner_admin"), email=TEST_ADMIN_EMAIL, headers=admin_headers
+    )
 
     assert response.status_code == 201
     assert get_mandate_owner("mnd_owner_admin") == TEST_ADMIN_EMAIL
@@ -115,6 +125,7 @@ def test_invalid_service_key_is_401_not_403(client, monkeypatch):
 
 
 # ── El dueño no se filtra a la forma pública ────────────────────────────────
+
 
 def _keys_deep(value) -> set[str]:
     if isinstance(value, dict):
@@ -158,6 +169,7 @@ def test_store_clear_forgets_owners_and_reused_id_does_not_inherit_owner(client,
 
 
 # ── Gancho owner_email_for ──────────────────────────────────────────────────
+
 
 @pytest.mark.parametrize(
     "principal, expected",
@@ -227,7 +239,9 @@ def test_service_principal_can_access_nothing(mandates_with_and_without_owner):
     assert_forbidden(service, ORPHAN_ID)
 
 
-def test_admin_removed_from_admin_emails_keeps_only_its_own_mandates(mandates_with_and_without_owner, signed_poster, monkeypatch):
+def test_admin_removed_from_admin_emails_keeps_only_its_own_mandates(
+    mandates_with_and_without_owner, signed_poster, monkeypatch
+):
     """Token con role admin pero email ya fuera de ADMIN_EMAILS: se le trata como
     user (misma regla que is_admin), así que solo conserva lo suyo."""
     monkeypatch.delenv("ADMIN_EMAILS", raising=False)

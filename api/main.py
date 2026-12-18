@@ -1,23 +1,15 @@
 from dotenv import load_dotenv
+
 load_dotenv()
 
-from datetime import datetime, timezone
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from core.db import DatabaseConfigError, get_engine, validate_database_config
-from core.logging_config import configure_logging, new_request_id, request_id_var
-from core.mandate_store import (
-    mandate_store,
-    create_human_signed_mandate,
-    get_mandate as store_get_mandate,
-    list_mandates,
-    revoke_mandate as store_revoke_mandate,
-)
 from api.security import (
     Principal,
     is_admin,
@@ -26,9 +18,18 @@ from api.security import (
     require_mandate_access,
     require_principal,
 )
-from audit.log import LedgerIntegrityError, audit_ledger, append_entry, get_trail_for
+from audit.log import LedgerIntegrityError, append_entry, audit_ledger, get_trail_for
 from core.auth_config import ServiceKeyConfigError, validate_service_key_config
 from core.auth_tokens import TokenConfigError, validate_token_config
+from core.db import DatabaseConfigError, get_engine, validate_database_config
+from core.logging_config import configure_logging, new_request_id, request_id_var
+from core.mandate_store import (
+    create_human_signed_mandate,
+    get_mandate as store_get_mandate,
+    list_mandates,
+    mandate_store,
+    revoke_mandate as store_revoke_mandate,
+)
 from core.signed_mandates import (
     SignedMandateError,
     build_signed_mandate,
@@ -74,7 +75,9 @@ async def lifespan(_app: FastAPI):
     # investigar sin la API: python -m scripts.verify_ledger
     chain_ok, chain_detail = audit_ledger.verify_chain_integrity()
     if not chain_ok:
-        startup_logger.critical("AgentBuyer API cannot start: the audit ledger does not verify. %s", chain_detail)
+        startup_logger.critical(
+            "AgentBuyer API cannot start: the audit ledger does not verify. %s", chain_detail
+        )
         raise LedgerIntegrityError(chain_detail)
     yield
 
@@ -92,9 +95,7 @@ app = FastAPI(
 # CORS_ALLOWED_ORIGINS (separada por comas); el valor por defecto es SOLO para desarrollo.
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
-    for origin in os.getenv(
-        "CORS_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:5173"
-    ).split(",")
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:5173").split(",")
     if origin.strip()
 ]
 
@@ -121,6 +122,7 @@ async def request_id_middleware(request: Request, call_next):
         request_id_var.reset(token)
     response.headers["X-Request-ID"] = request_id
     return response
+
 
 # Llaves del AGENTE: viven en core/agent_keys.py (servidor, P-02); las de las
 # personas nunca están en el servidor (cada titular firma en su dispositivo).
@@ -165,20 +167,27 @@ async def create_mandate_endpoint(
         # Los montos como Decimal: lo firmado no puede pasar por float.
         body = parse_signed_body(raw)
     except ValueError:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The body must be valid JSON.") from None
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The body must be valid JSON."
+        ) from None
     missing = missing_signature_detail(body)
     if missing is not None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=missing)
 
     owner_email = owner_email_for(principal)
+    if owner_email is None:  # require_human_principal ya lo garantiza; fail-closed explícito
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a person can sign a mandate.")
     try:
         mandate, signer, nonce = build_signed_mandate(body, owner_email)
     except SignedMandateError as error:
         raise HTTPException(status_code=error.status_code, detail=error.detail) from None
     try:
         record = create_human_signed_mandate(
-            mandate, signer, owner_email, nonce,
-            created_at=datetime.strptime(mandate["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc),
+            mandate,
+            signer,
+            owner_email,
+            nonce,
+            created_at=datetime.strptime(mandate["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC),
         )
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
@@ -206,7 +215,6 @@ def api_get_mandate(mandate_id: str, principal: Principal = Depends(require_mand
     if rec is not None:
         return rec
     raise HTTPException(status_code=404, detail="Mandate not found")
-
 
 
 @app.post("/mandates/{mandate_id}/revoke")
@@ -293,7 +301,6 @@ def api_verify_audit_integrity(principal: Principal = Depends(require_principal)
     return {"valid": is_valid, "message": msg, "total_blocks": audit_ledger.count()}
 
 
-
 # Disputas: /disputes/file y /disputes viven en api/disputes.py (resolver
 # nativo del modelo API/React). core/dispute.py sigue sirviendo al flujo adversarial.
 
@@ -322,6 +329,7 @@ app.include_router(merchant_router)
 
 try:
     from api.verify import router as verify_router
+
     app.include_router(verify_router)
 except ImportError:
     pass

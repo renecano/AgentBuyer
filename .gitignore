@@ -11,3 +11,11 @@ CLAUDE.md
 
 # Base de datos local de desarrollo (6.2, core/db.py). Nunca al repo.
 var/
+
+# Calidad estática y cobertura (8.2): cachés y reportes locales.
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/

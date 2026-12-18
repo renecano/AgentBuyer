@@ -19,6 +19,7 @@ Configuración (variables de entorno, ver .env.example):
     SMTP_HOST / SMTP_PORT     servidor SMTP con TLS implícito (default smtp.gmail.com:465)
     SMTP_TIMEOUT_SECONDS      timeout de conexión y envío (default 10)
 """
+
 from __future__ import annotations
 
 import logging
@@ -28,10 +29,9 @@ from dataclasses import dataclass
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
-from typing import Optional
 from urllib.parse import urlparse
 
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
 from core.email_otp import env_positive_int
 from core.logging_config import mask_email
@@ -48,7 +48,7 @@ RECEIPT_SUBJECT = "Purchase authorized under your permission"
 # variable que falta es un error, no un hueco silencioso en el correo.
 _templates = Environment(
     loader=FileSystemLoader(str(TEMPLATES_PATH)),
-    autoescape=lambda name: bool(name) and name.endswith(".html.j2"),
+    autoescape=select_autoescape(enabled_extensions=("html.j2",), default_for_string=False, default=False),
     undefined=StrictUndefined,
     keep_trailing_newline=True,
 )
@@ -63,7 +63,7 @@ class SmtpConfig:
     timeout_seconds: int
 
     @classmethod
-    def from_env(cls) -> "SmtpConfig":
+    def from_env(cls) -> SmtpConfig:
         return cls(
             user=os.environ.get("SMTP_USER", ""),
             password=os.environ.get("SMTP_PASS", ""),
@@ -102,16 +102,19 @@ _OTP_EMAIL_TEXT = {
     ),
     OTP_PURPOSE_REGISTER_KEY: (
         "Confirm a new security key",
-        "Someone signed in to your account is registering a new security key for signing "
-        "purchase permissions.\n\nIf it was you, your confirmation code is: {code}\n\n"
-        "If it wasn't you, do NOT use this code: someone may have access to your session. "
-        "Sign out and sign back in.\n\n",
+        (
+            "Someone signed in to your account is registering a new security key for signing "
+            "purchase permissions.\n\nIf it was you, your confirmation code is: {code}\n\n"
+            "If it wasn't you, do NOT use this code: someone may have access to your session. "
+            "Sign out and sign back in.\n\n"
+        ),
     ),
 }
 
 
-def enviar_token_otp(correo_destino: str, codigo_otp: str, minutos_validez: int = 10,
-                     proposito: str = OTP_PURPOSE_LOGIN) -> dict:
+def enviar_token_otp(
+    correo_destino: str, codigo_otp: str, minutos_validez: int = 10, proposito: str = OTP_PURPOSE_LOGIN
+) -> dict:
     """
     Sends the 6-digit verification code (OTP) from the configured SMTP account.
 
@@ -132,7 +135,7 @@ def enviar_token_otp(correo_destino: str, codigo_otp: str, minutos_validez: int 
         + f"This code expires in {minutos_validez} minutes and can be used only once. "
         f"Do not share it with anyone.",
         "plain",
-        "utf-8"
+        "utf-8",
     )
     msg["Subject"] = subject
     msg["From"] = config.sender
@@ -143,7 +146,7 @@ def enviar_token_otp(correo_destino: str, codigo_otp: str, minutos_validez: int 
             _deliver(config, msg, dest)
             logger.info("verification code emailed to %s", mask_email(dest))
             return {"status": 200, "message": "Verification code sent.", "sent_via": "smtp"}
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 — cualquier fallo de envío; un traceback llevaría el correo
             # Solo el tipo de error: el detalle del servidor SMTP podría reflejar el mensaje.
             logger.warning("verification code email to %s failed: %s", mask_email(dest), type(err).__name__)
             return {"status": 500, "message": "Email delivery failed.", "sent_via": "error"}
@@ -153,24 +156,26 @@ def enviar_token_otp(correo_destino: str, codigo_otp: str, minutos_validez: int 
 
 # ── Recibo de una compra autorizada ─────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class PurchaseReceipt:
     """Datos REALES de una compra aprobada (los que verificó /verify y registró el ledger)."""
-    recipient_email: str          # dueño verificado del mandato
+
+    recipient_email: str  # dueño verificado del mandato
     mandate_id: str
     attempt_id: str
-    description: str              # descripción de la oferta (dato no confiable: se escapa)
-    merchant_name: str            # nombre que mostró la oferta (no confiable: se escapa)
-    merchant_id: str              # derivado del dominio de la oferta (core/merchant_identity)
+    description: str  # descripción de la oferta (dato no confiable: se escapa)
+    merchant_name: str  # nombre que mostró la oferta (no confiable: se escapa)
+    merchant_id: str  # derivado del dominio de la oferta (core/merchant_identity)
     amount_cents: int
     currency: str
-    authorized_at: str            # instante del evento del ledger
-    offer_url: Optional[str] = None
-    ledger_event_id: Optional[str] = None
-    holder_name: Optional[str] = None
+    authorized_at: str  # instante del evento del ledger
+    offer_url: str | None = None
+    ledger_event_id: str | None = None
+    holder_name: str | None = None
 
 
-def _http_url(url: Optional[str]) -> Optional[str]:
+def _http_url(url: str | None) -> str | None:
     """Solo enlaces http(s); cualquier otro esquema (javascript:, data:) no se enlaza."""
     if not isinstance(url, str):
         return None
@@ -222,6 +227,6 @@ def send_purchase_receipt(receipt: PurchaseReceipt) -> dict:
     message.attach(MIMEText(html, "html", "utf-8"))
     try:
         _deliver(config, message, dest)
-    except Exception as error:  # timeout, rechazo del servidor, credenciales…
+    except Exception as error:  # noqa: BLE001 — timeout, rechazo, credenciales…; solo el tipo sale
         return {"status": "failed", "reason": type(error).__name__}
     return {"status": "sent"}

@@ -22,13 +22,14 @@ por aquí:
 Costura de tests (R15): set_llm_client(fake) sustituye el cliente; ningún test llama
 a la red.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from typing import Any, Protocol
 
 from core.email_otp import env_positive_int
 
@@ -73,7 +74,7 @@ class LLMConfig:
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
 
     @classmethod
-    def from_env(cls) -> "LLMConfig":
+    def from_env(cls) -> LLMConfig:
         model = (os.getenv("OPENAI_MODEL") or "").strip() or DEFAULT_MODEL
         return cls(
             model=model,
@@ -103,7 +104,8 @@ class OpenAIResponsesClient:
 
         try:
             response = self._client.responses.create(
-                model=self._config.model, max_output_tokens=self._config.max_output_tokens, **kwargs)
+                model=self._config.model, max_output_tokens=self._config.max_output_tokens, **kwargs
+            )
         except openai.APITimeoutError:
             logger.warning("llm %s: timeout (model=%s)", operation, self._config.model)
             raise LLMError("timeout", "The AI service did not answer in time.") from None
@@ -136,17 +138,19 @@ class OpenAIResponsesClient:
 
     def web_search(self, prompt: str) -> str:
         # tool_choice "required": sin él el modelo puede contestar sin buscar (docs de web_search).
-        response = self._call("web_search", tools=[{"type": "web_search"}], tool_choice="required", input=prompt)
+        response = self._call(
+            "web_search", tools=[{"type": "web_search"}], tool_choice="required", input=prompt
+        )
         text = getattr(response, "output_text", None)
         if not isinstance(text, str):
             raise LLMError("malformed", "The AI service returned no text.")
         return text
 
 
-_override: Optional[LLMClient] = None
+_override: LLMClient | None = None
 
 
-def set_llm_client(client: Optional[LLMClient]) -> None:
+def set_llm_client(client: LLMClient | None) -> None:
     """Costura de tests: sustituye el cliente (None vuelve al real)."""
     global _override
     _override = client

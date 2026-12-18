@@ -1,6 +1,7 @@
 """Base de datos por test (6.2): cada test corre sobre su PROPIA base SQLite, copia
 de una plantilla migrada una sola vez por sesión (Alembic no corre 900 veces). Así
 ningún test ve datos de otro y no hay que "limpiar" almacenes globales."""
+
 import shutil
 
 import pytest

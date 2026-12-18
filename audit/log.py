@@ -10,20 +10,21 @@ está rota, no arranca (api/main.py; diagnóstico sin API: scripts/verify_ledger
 calcula sobre ESE JSON ya leído de vuelta: re-verificar desde la base da los mismos
 bytes que al escribir.
 """
+
 import hashlib
 import json
 from copy import deepcopy
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union
+from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import func, insert, select
 
 from core.db import read_tx, write_tx_or
-from core.db_schema import audit_ledger as LEDGER
-from core.db_schema import ledger_head as HEAD
+from core.db_schema import audit_ledger as LEDGER, ledger_head as HEAD
 from mandate.sign import canonical_json
 from shared.schemas import ActorType, AuditLogEntry, EventType
+
 
 class LedgerIntegrityError(RuntimeError):
     """La cadena del ledger no verifica: la API no debe arrancar sobre esa evidencia."""
@@ -62,9 +63,9 @@ class CryptographicAuditLedger:
         event_type: str,
         actor_type: str,
         actor_id: str,
-        mandate_id: Optional[str],
-        attempt_id: Optional[str],
-        details: Dict[str, Any],
+        mandate_id: str | None,
+        attempt_id: str | None,
+        details: dict[str, Any],
     ) -> str:
         payload = {
             "index": index,
@@ -81,13 +82,13 @@ class CryptographicAuditLedger:
 
     def append_entry(
         self,
-        event_type: Union[EventType, str],
-        actor_type: Union[ActorType, str],
+        event_type: EventType | str,
+        actor_type: ActorType | str,
         actor_id: str,
-        details: Dict[str, Any],
-        mandate_id: Optional[str] = None,
-        attempt_id: Optional[str] = None,
-        signature: Optional[str] = None,
+        details: dict[str, Any],
+        mandate_id: str | None = None,
+        attempt_id: str | None = None,
+        signature: str | None = None,
         *,
         connection=None,
     ) -> AuditLogEntry:
@@ -101,33 +102,68 @@ class CryptographicAuditLedger:
             head = conn.execute(select(HEAD.c.last_idx, HEAD.c.last_hash).where(HEAD.c.id == 1)).one()
             index = head.last_idx + 1
             prev_hash = head.last_hash
-            timestamp = datetime.now(timezone.utc).isoformat()
+            timestamp = datetime.now(UTC).isoformat()
             curr_hash = self._compute_hash(
-                index=index, prev_hash=prev_hash, timestamp=timestamp, event_type=e_type_str,
-                actor_type=a_type_str, actor_id=actor_id, mandate_id=mandate_id, attempt_id=attempt_id,
+                index=index,
+                prev_hash=prev_hash,
+                timestamp=timestamp,
+                event_type=e_type_str,
+                actor_type=a_type_str,
+                actor_id=actor_id,
+                mandate_id=mandate_id,
+                attempt_id=attempt_id,
                 details=stored_details,
             )
             entry_id = f"evt_{uuid4().hex[:10]}"
-            conn.execute(insert(LEDGER).values(
-                idx=index, entry_id=entry_id, prev_hash=prev_hash, hash=curr_hash, timestamp=timestamp,
-                event_type=e_type_str, actor_type=a_type_str, actor_id=actor_id, mandate_id=mandate_id,
-                attempt_id=attempt_id, details=details_text, signature=signature,
-            ))
+            conn.execute(
+                insert(LEDGER).values(
+                    idx=index,
+                    entry_id=entry_id,
+                    prev_hash=prev_hash,
+                    hash=curr_hash,
+                    timestamp=timestamp,
+                    event_type=e_type_str,
+                    actor_type=a_type_str,
+                    actor_id=actor_id,
+                    mandate_id=mandate_id,
+                    attempt_id=attempt_id,
+                    details=details_text,
+                    signature=signature,
+                )
+            )
         return AuditLogEntry(
-            entry_id=entry_id, index=index, prev_hash=prev_hash, timestamp=timestamp, event_type=e_type_str,
-            actor_type=a_type_str, actor_id=actor_id, mandate_id=mandate_id, attempt_id=attempt_id,
-            details=stored_details, hash=curr_hash, signature=signature,
+            entry_id=entry_id,
+            index=index,
+            prev_hash=prev_hash,
+            timestamp=timestamp,
+            event_type=e_type_str,
+            actor_type=a_type_str,
+            actor_id=actor_id,
+            mandate_id=mandate_id,
+            attempt_id=attempt_id,
+            details=stored_details,
+            hash=curr_hash,
+            signature=signature,
         )
 
     @staticmethod
     def _entry(row) -> AuditLogEntry:
         return AuditLogEntry(
-            entry_id=row.entry_id, index=row.idx, prev_hash=row.prev_hash, timestamp=row.timestamp,
-            event_type=row.event_type, actor_type=row.actor_type, actor_id=row.actor_id, mandate_id=row.mandate_id,
-            attempt_id=row.attempt_id, details=json.loads(row.details), hash=row.hash, signature=row.signature,
+            entry_id=row.entry_id,
+            index=row.idx,
+            prev_hash=row.prev_hash,
+            timestamp=row.timestamp,
+            event_type=row.event_type,
+            actor_type=row.actor_type,
+            actor_id=row.actor_id,
+            mandate_id=row.mandate_id,
+            attempt_id=row.attempt_id,
+            details=json.loads(row.details),
+            hash=row.hash,
+            signature=row.signature,
         )
 
-    def verify_chain_integrity(self) -> Tuple[bool, str]:
+    def verify_chain_integrity(self) -> tuple[bool, str]:
         """Re-verifica TODA la cadena desde la base, y que termine exactamente en la
         cabeza registrada (H4: borrar las últimas filas deja una cadena "válida" que
         ya no llega a la cabeza)."""
@@ -145,17 +181,28 @@ class CryptographicAuditLedger:
             if entry.prev_hash != expected_prev:
                 return False, f"Broken link at index {i}: prev_hash {entry.prev_hash} != {expected_prev}"
             calculated_hash = self._compute_hash(
-                index=entry.index, prev_hash=entry.prev_hash, timestamp=entry.timestamp,
-                event_type=entry.event_type, actor_type=entry.actor_type, actor_id=entry.actor_id,
-                mandate_id=entry.mandate_id, attempt_id=entry.attempt_id, details=entry.details,
+                index=entry.index,
+                prev_hash=entry.prev_hash,
+                timestamp=entry.timestamp,
+                event_type=entry.event_type,
+                actor_type=entry.actor_type,
+                actor_id=entry.actor_id,
+                mandate_id=entry.mandate_id,
+                attempt_id=entry.attempt_id,
+                details=entry.details,
             )
             if calculated_hash != entry.hash:
-                return False, f"Tampered entry at index {i}: calculated hash {calculated_hash} != stored {entry.hash}"
+                return (
+                    False,
+                    f"Tampered entry at index {i}: calculated hash {calculated_hash} != stored {entry.hash}",
+                )
             expected_prev = entry.hash
 
         if head.last_idx != len(rows) - 1 or head.last_hash != expected_prev:
-            return False, (f"Ledger does not end at its recorded head: head is index {head.last_idx}, "
-                           f"the chain ends at index {len(rows) - 1}. Entries were removed or the head was altered.")
+            return False, (
+                f"Ledger does not end at its recorded head: head is index {head.last_idx}, "
+                f"the chain ends at index {len(rows) - 1}. Entries were removed or the head was altered."
+            )
         if not rows:
             return True, "Audit log is empty (valid)."
         return True, "Chain integrity 100% verified (Zero tampering detected)."
@@ -164,10 +211,12 @@ class CryptographicAuditLedger:
         with read_tx() as conn:
             return conn.execute(select(func.count()).select_from(LEDGER)).scalar_one()
 
-    def get_all_entries(self) -> List[AuditLogEntry]:
+    def get_all_entries(self) -> list[AuditLogEntry]:
         return self.get_trail_for()
 
-    def get_trail_for(self, role: str = "auditor", mandate_id: Optional[str] = None, attempt_id: Optional[str] = None) -> List[AuditLogEntry]:
+    def get_trail_for(
+        self, role: str = "auditor", mandate_id: str | None = None, attempt_id: str | None = None
+    ) -> list[AuditLogEntry]:
         query = select(LEDGER).order_by(LEDGER.c.idx)
         if mandate_id:
             query = query.where(LEDGER.c.mandate_id == mandate_id)
@@ -199,7 +248,8 @@ def _is_trail_entry(entry: AuditLogEntry) -> bool:
 def _trail_entries(mandate_id: str | None = None, attempt_id: str | None = None) -> list[AuditLogEntry]:
     """Entradas del trail en orden de escritura (index ascendente)."""
     entries = [
-        entry for entry in audit_ledger.get_trail_for(mandate_id=mandate_id, attempt_id=attempt_id)
+        entry
+        for entry in audit_ledger.get_trail_for(mandate_id=mandate_id, attempt_id=attempt_id)
         if _is_trail_entry(entry)
     ]
     return sorted(entries, key=lambda entry: entry.index)
@@ -269,7 +319,9 @@ def to_frontend_event(entry: AuditLogEntry) -> dict:
     return event
 
 
-def get_trail_for(role: str = "auditor", mandate_id: str | None = None, attempt_id: str | None = None) -> list[dict]:
+def get_trail_for(
+    role: str = "auditor", mandate_id: str | None = None, attempt_id: str | None = None
+) -> list[dict]:
     """Vista del trail para la UI: eventos del ledger adaptados a la forma de React,
     del más nuevo al más viejo, con la visibilidad del rol solicitado.
 

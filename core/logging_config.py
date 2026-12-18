@@ -9,6 +9,7 @@
   OTP, ni tokens, ni firmas. tests/test_hygiene.py recorre los flujos de auth con el
   log en DEBUG y lo comprueba.
 """
+
 from __future__ import annotations
 
 import contextvars
@@ -55,7 +56,7 @@ def new_request_id(incoming: str | None) -> str:
 
 
 def mask_email(email: object) -> str:
-    """"maria.perez@example.com" → "m***@example.com". Para logs: identifica el dominio
+    """ "maria.perez@example.com" → "m***@example.com". Para logs: identifica el dominio
     sin exponer a la persona."""
     if not isinstance(email, str) or "@" not in email:
         return "***"

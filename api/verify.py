@@ -10,27 +10,27 @@ del intento debe ser la del mandato.
 
 import functools
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, insert, select
 
 from api.security import Principal, require_service
+from audit.log import append_entry
 from core.agent_keys import AGENT_SIGNATURE_FIELD, verify_attempt_signature
 from core.db import write_tx
 from core.db_schema import attempt_nonces as ATTEMPT_NONCES
-from core.merchant_identity import merchant_id_from_url
-from core.money import is_cents
-
-from audit.log import append_entry
 from core.mandate_store import (
     get_mandate,
-    period_usage,
-    reserve_purchase,
     get_mandate_owner,
     get_mandate_signer,
+    period_usage,
+    reserve_purchase,
 )
+from core.merchant_identity import merchant_id_from_url
+from core.money import is_cents
+from core.semantic_firewall import auditoria_cognitiva_firewall
 from core.signed_mandates import (
     KIND_HUMAN,
     verify_payment_token_binding,
@@ -38,14 +38,13 @@ from core.signed_mandates import (
     verify_signing_key_active,
 )
 from engine.evaluator import evaluate
-from core.semantic_firewall import auditoria_cognitiva_firewall
 
 router = APIRouter()
 
 
 def _timestamp() -> str:
     """Genera timestamps explícitamente en UTC para respuestas y auditoría."""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 # ── Anti-replay de intentos (4.2; durable desde el 6.3) ─────────────────────
@@ -62,43 +61,50 @@ ATTEMPT_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 def _utcnow() -> datetime:
     """Reloj de /verify (frescura de intentos). Los tests lo sustituyen."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def attempt_timestamp(moment: datetime) -> str:
     """created_at de un intento: UTC con resolución de segundos y sufijo Z."""
-    return moment.astimezone(timezone.utc).strftime(ATTEMPT_TIMESTAMP_FORMAT)
+    return moment.astimezone(UTC).strftime(ATTEMPT_TIMESTAMP_FORMAT)
 
 
 _ATTEMPT_TIMESTAMP_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
-def _parse_attempt_time(value: Any) -> Optional[datetime]:
+def _parse_attempt_time(value: Any) -> datetime | None:
     """Solo el formato canónico exacto (strptime solo no basta: acepta "t"/"z" en
     minúscula). El agente firma ese texto tal cual."""
     if not isinstance(value, str) or not _ATTEMPT_TIMESTAMP_SHAPE.fullmatch(value):
         return None
     try:
-        return datetime.strptime(value, ATTEMPT_TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
+        return datetime.strptime(value, ATTEMPT_TIMESTAMP_FORMAT).replace(tzinfo=UTC)
     except ValueError:
         return None
 
 
 def _stamp(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def claim_attempt_nonce(nonce: str, mandate_id: Optional[str], created_at: datetime, now: datetime) -> bool:
+def claim_attempt_nonce(nonce: str, mandate_id: str | None, created_at: datetime, now: datetime) -> bool:
     """Reserva el nonce (True) o detecta un replay (False). Un nonce sirve UNA vez,
     aunque el intento se rechace después. Purga los vencidos en la misma transacción."""
     with write_tx() as connection:
         connection.execute(delete(ATTEMPT_NONCES).where(ATTEMPT_NONCES.c.expires_at < _stamp(now)))
-        if connection.execute(select(ATTEMPT_NONCES.c.nonce).where(ATTEMPT_NONCES.c.nonce == nonce)).first() is not None:
+        if (
+            connection.execute(select(ATTEMPT_NONCES.c.nonce).where(ATTEMPT_NONCES.c.nonce == nonce)).first()
+            is not None
+        ):
             return False
-        connection.execute(insert(ATTEMPT_NONCES).values(
-            nonce=nonce, mandate_id=mandate_id, seen_at=_stamp(now),
-            expires_at=_stamp(created_at + MAX_ATTEMPT_AGE + ATTEMPT_CLOCK_SKEW),
-        ))
+        connection.execute(
+            insert(ATTEMPT_NONCES).values(
+                nonce=nonce,
+                mandate_id=mandate_id,
+                seen_at=_stamp(now),
+                expires_at=_stamp(created_at + MAX_ATTEMPT_AGE + ATTEMPT_CLOCK_SKEW),
+            )
+        )
         return True
 
 
@@ -109,7 +115,7 @@ def _finish(
     checks: list[dict],
     human_readable: str,
     amount_cents: int | None = None,
-    scenario: Optional[str] = None,
+    scenario: str | None = None,
 ) -> dict:
     """Registra toda decisión antes de devolverla al comercio.
 
@@ -145,7 +151,7 @@ def verify_purchase(attempt_purchase: dict[str, Any], principal: Principal = Dep
     return verify_attempt(attempt_purchase)
 
 
-def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] = None) -> dict:
+def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: str | None = None) -> dict:
     """
     Verifica seguridad criptográfica, DLP y delega restricciones al Engine Simbólico + Semantic Firewall.
 
@@ -177,21 +183,24 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
     live_state = record["live_state"]
     security_checks: list[dict] = []
     signer = get_mandate_signer(mandate_id)
-    kind = signer["kind"] if signer else None
 
     # 2a. Firma del mandato (Ed25519), FAIL-CLOSED. Desde el 7.2 (P-11) hay UNA sola
     # vía válida: el mandato que firmó su TITULAR con su llave registrada (3.3). El sello
     # de sistema del seed se retiró con el seed: sin firmante humano no hay mandato.
-    if kind == KIND_HUMAN:
+    if signer is not None and signer["kind"] == KIND_HUMAN:
         # Se reconstruye el mensaje desde lo guardado y se verifica con la llave
         # registrada del titular, que debe seguir siendo suya.
         human_ok, human_detail = verify_signed_mandate(mandate, get_mandate_owner(mandate_id), signer)
         signature_check = {"rule": "signature", "pass": human_ok, "detail": human_detail}
     else:
-        signature_check = {"rule": "signature", "pass": False, "detail": "The mandate has no registered signature."}
+        signature_check = {
+            "rule": "signature",
+            "pass": False,
+            "detail": "The mandate has no registered signature.",
+        }
 
     security_checks.append(signature_check)
-    if not signature_check["pass"]:
+    if signer is None or not signature_check["pass"]:
         return finish(
             mandate_id,
             attempt_id,
@@ -243,20 +252,21 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
             security_checks,
             "Purchase rejected: the agent does not match the mandate.",
         )
-    security_checks.append(
-        {"rule": "agent_identity", "pass": True, "detail": "Agente autorizado."}
-    )
+    security_checks.append({"rule": "agent_identity", "pass": True, "detail": "Agente autorizado."})
 
     # 2b'. Si el intento declara la firma del agente, debe ser del agente que lo
     # presenta y sobre ESTE intento (4.2). Declarada y falsa → REJECT.
     if AGENT_SIGNATURE_FIELD in attempt_purchase:
         signed_ok = verify_attempt_signature(presented_agent_id or expected_agent_id, attempt_purchase)
-        security_checks.append({
-            "rule": "agent_signature",
-            "pass": signed_ok,
-            "detail": "Valid agent signature on this attempt." if signed_ok
-            else "The agent signature doesn't match this attempt or this agent.",
-        })
+        security_checks.append(
+            {
+                "rule": "agent_signature",
+                "pass": signed_ok,
+                "detail": "Valid agent signature on this attempt."
+                if signed_ok
+                else "The agent signature doesn't match this attempt or this agent.",
+            }
+        )
         if not signed_ok:
             return finish(
                 mandate_id,
@@ -275,42 +285,61 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
         derived = merchant_id_from_url(offer_url)
         presented = str(offer_view.get("merchant_id", "")).strip().lower()
         identity_ok = derived is not None and derived == presented
-        security_checks.append({
-            "rule": "merchant_identity",
-            "pass": identity_ok,
-            "detail": f"{presented} matches the offer's domain." if identity_ok
-            else f"The presented merchant ({presented}) is not the one at the offer's domain ({derived}).",
-        })
+        security_checks.append(
+            {
+                "rule": "merchant_identity",
+                "pass": identity_ok,
+                "detail": f"{presented} matches the offer's domain."
+                if identity_ok
+                else f"The presented merchant ({presented}) is not the one at the offer's domain ({derived}).",
+            }
+        )
         if not identity_ok:
-            return finish(mandate_id, attempt_id, "REJECT", security_checks,
-                          "Purchase rejected: the merchant doesn't match the offer's source.")
+            return finish(
+                mandate_id,
+                attempt_id,
+                "REJECT",
+                security_checks,
+                "Purchase rejected: the merchant doesn't match the offer's source.",
+            )
 
     # 2b''. Frescura (6.3, H1): el intento declara cuándo se creó. Uno viejo o "del
     # futuro" se rechaza ANTES de reservar su nonce.
     now = _utcnow()
     created_at = _parse_attempt_time(attempt_purchase.get("created_at"))
     fresh = created_at is not None and now - MAX_ATTEMPT_AGE <= created_at <= now + ATTEMPT_CLOCK_SKEW
-    security_checks.append({
-        "rule": "attempt_fresh",
-        "pass": fresh,
-        "detail": "Recent attempt." if fresh
-        else "The attempt has no valid creation time, or it is too old (over 10 minutes) or in the future.",
-    })
+    security_checks.append(
+        {
+            "rule": "attempt_fresh",
+            "pass": fresh,
+            "detail": "Recent attempt."
+            if fresh
+            else "The attempt has no valid creation time, or it is too old (over 10 minutes) or in the future.",
+        }
+    )
     if not fresh:
-        return finish(mandate_id, attempt_id, "REJECT", security_checks,
-                      "Purchase rejected: the attempt is not recent.")
+        return finish(
+            mandate_id, attempt_id, "REJECT", security_checks, "Purchase rejected: the attempt is not recent."
+        )
 
     # 2b'''. Anti-replay (4.2; durable desde el 6.3): cada intento trae un nonce único;
     # un intento ya presentado (aprobado o no) no se acepta otra vez, ni tras reiniciar.
     nonce = attempt_purchase.get("nonce")
-    nonce_ok = (isinstance(nonce, str) and NONCE_MIN_LENGTH <= len(nonce) <= NONCE_MAX_LENGTH
-                and claim_attempt_nonce(nonce, mandate_id, created_at, now))
-    security_checks.append({
-        "rule": "nonce_fresh",
-        "pass": nonce_ok,
-        "detail": "New attempt (nonce not seen before)." if nonce_ok
-        else "Attempt without a valid nonce, or already presented (replay).",
-    })
+    nonce_ok = (
+        isinstance(nonce, str)
+        and NONCE_MIN_LENGTH <= len(nonce) <= NONCE_MAX_LENGTH
+        and created_at is not None
+        and claim_attempt_nonce(nonce, mandate_id, created_at, now)
+    )
+    security_checks.append(
+        {
+            "rule": "nonce_fresh",
+            "pass": nonce_ok,
+            "detail": "New attempt (nonce not seen before)."
+            if nonce_ok
+            else "Attempt without a valid nonce, or already presented (replay).",
+        }
+    )
     if not nonce_ok:
         return finish(
             mandate_id,
@@ -342,15 +371,19 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
     signed_currency = constraints_view.get("currency") if isinstance(constraints_view, dict) else None
     presented_currency = purchase_view.get("currency") if isinstance(purchase_view, dict) else None
     currency_ok = (
-        isinstance(signed_currency, str) and isinstance(presented_currency, str)
+        isinstance(signed_currency, str)
+        and isinstance(presented_currency, str)
         and presented_currency.strip().upper() == signed_currency.strip().upper()
     )
-    security_checks.append({
-        "rule": "currency",
-        "pass": currency_ok,
-        "detail": f"{presented_currency} = {signed_currency}" if currency_ok
-        else f"The purchase is in {presented_currency}; the mandate only authorizes {signed_currency}.",
-    })
+    security_checks.append(
+        {
+            "rule": "currency",
+            "pass": currency_ok,
+            "detail": f"{presented_currency} = {signed_currency}"
+            if currency_ok
+            else f"The purchase is in {presented_currency}; the mandate only authorizes {signed_currency}.",
+        }
+    )
     if not currency_ok:
         return finish(
             mandate_id,
@@ -374,15 +407,31 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
     verdict = engine_result["verdict"]
     checks = security_checks + engine_result["checks"]
 
+    amount_cents = engine_attempt.get("amount_cents")
+    if not is_cents(amount_cents) or amount_cents <= 0:
+        amount_cents = None
+
+    def reject_invalid_amount() -> dict:
+        return finish(mandate_id, attempt_id, "REJECT", checks, "Purchase rejected: the amount is not valid.")
+
+    # Defensa en profundidad (8.2): un APPROVE implica un monto válido en centavos (el
+    # engine rechaza cualquier otro). Si no, se rechaza aquí, y cada paso que lo usa
+    # (firewall, reserva) vuelve a rechazar por su cuenta: nunca se salta un paso.
+    if verdict == "APPROVE" and amount_cents is None:
+        return reject_invalid_amount()
+
     # 3b. Consentimiento firmado a comprar sin la persona presente (D-16). Sin él,
     # NINGUNA compra se aprueba sola: toda compra escala a aprobación humana.
     consent = (mandate.get("constraints") or {}).get("off_session_consent") is True
-    checks.append({
-        "rule": "off_session_consent",
-        "pass": consent,
-        "detail": "The cardholder authorized purchases without being present." if consent
-        else "The cardholder did not authorize purchases without being present: each purchase needs their approval.",
-    })
+    checks.append(
+        {
+            "rule": "off_session_consent",
+            "pass": consent,
+            "detail": "The cardholder authorized purchases without being present."
+            if consent
+            else "The cardholder did not authorize purchases without being present: each purchase needs their approval.",
+        }
+    )
     if not consent and verdict == "APPROVE":
         verdict = "ESCALATE"
 
@@ -393,11 +442,13 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
     purchase = attempt_purchase.get("purchase", attempt_purchase)
     item_desc = str(purchase.get("description", purchase.get("item_title", "")))
     if verdict == "APPROVE":
+        if amount_cents is None:
+            return reject_invalid_amount()
         audit_res = auditoria_cognitiva_firewall(
             mandate_constraints=mandate.get("constraints") or {},
             title=item_desc,
             description=item_desc,
-            price_cents=engine_attempt.get("amount_cents"),
+            price_cents=amount_cents,
             category=str(purchase.get("category", "")),
             metadata=purchase.get("metadata", {}),
         )
@@ -405,17 +456,21 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
         summary = audit_res.get("resumen_para_humano") or "Semantic firewall review."
         checks.append({"rule": "semantic_firewall", "pass": firewall_verdict == "APPROVE", "detail": summary})
         if firewall_verdict == "REJECT":
-            return finish(mandate_id, attempt_id, "REJECT", checks, f"Purchase vetoed by the semantic firewall: {summary}")
+            return finish(
+                mandate_id,
+                attempt_id,
+                "REJECT",
+                checks,
+                f"Purchase vetoed by the semantic firewall: {summary}",
+            )
         if firewall_verdict != "APPROVE":  # ESCALATE, o cualquier cosa inesperada: decide la persona
             verdict = "ESCALATE"
-
-    amount_cents = engine_attempt.get("amount_cents")
-    if not is_cents(amount_cents):
-        amount_cents = None
 
     # 5. La actualización se aplica sobre el estado vivo, únicamente al aprobar. El
     # engine ya rechazó (REJECT) cualquier monto que no sea centavos enteros > 0.
     if verdict == "APPROVE":
+        if amount_cents is None:
+            return reject_invalid_amount()
         if scenario:
             # Un escenario de demostración nunca compra (4.2).
             human_readable = "Demo scenario: the mandate would approve it, but no purchase was made."
@@ -428,17 +483,34 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: Optional[str] 
             if lost_rule is None:
                 human_readable = "Purchase approved by the mandate."
             else:
-                fresh = get_mandate(mandate_id) or record
+                fresh_record = get_mandate(mandate_id) or record
                 month = period_usage(mandate_id)
-                fresh_view = {**fresh["live_state"], "month_uses": month["uses"], "month_spent_cents": month["spent_cents"]}
-                engine_result = evaluate(fresh["mandate"], fresh_view, engine_attempt)
+                fresh_view = {
+                    **fresh_record["live_state"],
+                    "month_uses": month["uses"],
+                    "month_spent_cents": month["spent_cents"],
+                }
+                engine_result = evaluate(fresh_record["mandate"], fresh_view, engine_attempt)
                 verdict = engine_result["verdict"] if engine_result["verdict"] != "APPROVE" else "REJECT"
-                checks = security_checks + engine_result["checks"] + [{
-                    "rule": "atomic_reservation", "pass": False,
-                    "detail": f"A simultaneous purchase used up the limit ({lost_rule}) first.",
-                }]
-                human_readable = "The purchase requires human approval." if verdict == "ESCALATE" else "Purchase rejected: the mandate no longer allows this purchase."
-                return finish(mandate_id, attempt_id, verdict, checks, human_readable, amount_cents=amount_cents)
+                checks = (
+                    security_checks
+                    + engine_result["checks"]
+                    + [
+                        {
+                            "rule": "atomic_reservation",
+                            "pass": False,
+                            "detail": f"A simultaneous purchase used up the limit ({lost_rule}) first.",
+                        }
+                    ]
+                )
+                human_readable = (
+                    "The purchase requires human approval."
+                    if verdict == "ESCALATE"
+                    else "Purchase rejected: the mandate no longer allows this purchase."
+                )
+                return finish(
+                    mandate_id, attempt_id, verdict, checks, human_readable, amount_cents=amount_cents
+                )
     else:
         human_readable = "The purchase requires human approval."
 

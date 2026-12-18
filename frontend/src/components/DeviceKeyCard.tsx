@@ -8,6 +8,7 @@
  * en la demo. Se monta con key={email}: si cambia la cuenta, empieza de cero.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLatest } from "../lib/useLatest";
 import { ApiError } from "../lib/api";
 import {
   EnrollmentProtocolError,
@@ -111,32 +112,50 @@ export default function DeviceKeyCard({ email, onStatusChange, refreshSignal = 0
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
 
-  const refresh = useCallback(async () => {
-    setBusy("loading");
-    try {
-      const state = await loadKeyState(email);
-      if (!alive.current) return;
-      if (state.status === "unsupported") setView({ name: "unsupported" });
-      else if (state.status === "registered" && state.local?.keyId) setView({ name: "registered", keyId: state.local.keyId, publicKeyHex: state.local.publicKeyHex });
-      else if (state.status !== "registered") setView({ name: "ready", status: state.status });
-    } catch (caught) {
-      if (!alive.current) return;
-      setView({ name: "load_failed" });
-      setError(messageFor(caught));
-    } finally {
-      if (alive.current) setBusy(null);
-    }
-  }, [email]);
+  // 8.2: la lectura toca el estado solo en los callbacks de la respuesta, y solo si
+  // sigue vigente: una lectura de la cuenta anterior (cambio de email o de
+  // refreshSignal) que llega tarde se descarta. "Cargando" lo encienden el estado
+  // inicial, el cambio de cuenta o de refreshSignal (ajuste durante el render) y las
+  // recargas manuales (reload).
+  const fetchKeyState = useCallback((isCurrent: () => boolean) =>
+    loadKeyState(email).then(
+      (state) => {
+        if (!isCurrent()) return;
+        if (state.status === "unsupported") setView({ name: "unsupported" });
+        else if (state.status === "registered" && state.local?.keyId) setView({ name: "registered", keyId: state.local.keyId, publicKeyHex: state.local.publicKeyHex });
+        else if (state.status !== "registered") setView({ name: "ready", status: state.status });
+      },
+      (caught: unknown) => {
+        if (!isCurrent()) return;
+        setView({ name: "load_failed" });
+        setError(messageFor(caught));
+      },
+    ).finally(() => { if (isCurrent()) setBusy(null); }), [email]);
 
-  useEffect(() => { void refresh(); }, [refresh, refreshSignal]);
+  const loadKey = `${email}|${refreshSignal}`;
+  const [loadedKey, setLoadedKey] = useState(loadKey);
+  if (loadedKey !== loadKey) {
+    setLoadedKey(loadKey);
+    setBusy("loading");
+  }
+  useEffect(() => {
+    let current = true;
+    void fetchKeyState(() => current && alive.current);
+    return () => { current = false; };
+  }, [fetchKeyState, refreshSignal]);
+  function reload() {
+    setBusy("loading");
+    void fetchKeyState(() => alive.current);
+  }
 
   // El wizard solo autoriza con status "registered"; cualquier otra vista lo bloquea.
   const reported = statusOf(view);
   const reportedKey = reported.status === "registered" ? `registered:${reported.keyId}` : reported.status;
+  const latestReported = useLatest(reported);
   useEffect(() => {
-    onStatusChange?.(reported);
+    onStatusChange?.(latestReported.current);
     // reportedKey resume `reported` (objeto nuevo en cada render): se avisa solo si cambia.
-  }, [reportedKey, onStatusChange]);
+  }, [reportedKey, onStatusChange, latestReported]);
 
   function applyStart(start: EnrollmentStart) {
     if (start.kind === "code_sent") {
@@ -195,7 +214,7 @@ export default function DeviceKeyCard({ email, onStatusChange, refreshSignal = 0
         if (caught instanceof StepUpRateLimitedError && caught.retryAfterSeconds) setCooldownSeconds(caught.retryAfterSeconds);
       }
       if (caught instanceof UnsupportedBrowserError) setView({ name: "unsupported" });
-      if (caught instanceof LocalKeyChangedError) void refresh();
+      if (caught instanceof LocalKeyChangedError) reload();
       setError(messageFor(caught));
     } finally {
       if (alive.current) setBusy(null);
@@ -302,7 +321,7 @@ export default function DeviceKeyCard({ email, onStatusChange, refreshSignal = 0
         )}
 
         {view.name === "load_failed" && (
-          <button className="verify-action" type="button" onClick={() => { setError(null); void refresh(); }} disabled={working}>Try again</button>
+          <button className="verify-action" type="button" onClick={() => { setError(null); reload(); }} disabled={working}>Try again</button>
         )}
 
         {cooldownSeconds > 0 && <p className="verify-hint verify-hint-warn">Too many code requests. You can request a new code in {cooldownSeconds}s.</p>}

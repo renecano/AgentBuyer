@@ -27,17 +27,18 @@ Revocación (P-01 a, desde el 3.5): la llave debe PERTENECER al dueño y además
 ACTIVA. Revocarla deja sin efecto todo lo firmado con ella (check signing_key_active),
 sin mutar el estado del mandato: el titular re-firma con su llave nueva.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Optional, Tuple
+from typing import Any
 
-from core.owner_keys import find_key, normalize_owner_email
 from core.money import MoneyError, cents_to_text
+from core.owner_keys import find_key, normalize_owner_email
 from mandate.mandate_message import (
     MandateMessageError,
     mandate_signing_message,
@@ -53,10 +54,21 @@ MAX_AGE = timedelta(minutes=10)
 KIND_HUMAN = "human"
 
 SIGNED_FORMAT_REQUIRED = ("signature", "key_id", "created_at", "nonce")
-SIGNED_BODY_KEYS = frozenset({
-    "mandate_id", "human", "agent", "constraints", "search_fields",
-    "expires_at", "created_at", "nonce", "key_id", "signature", "public_key",
-})
+SIGNED_BODY_KEYS = frozenset(
+    {
+        "mandate_id",
+        "human",
+        "agent",
+        "constraints",
+        "search_fields",
+        "expires_at",
+        "created_at",
+        "nonce",
+        "key_id",
+        "signature",
+        "public_key",
+    }
+)
 _AGENT_KEYS = frozenset({"id", "display_name"})
 
 _TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -64,7 +76,7 @@ _TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 def _utcnow() -> datetime:
     """Reloj del módulo (los tests lo sustituyen: nada de esperas reales)."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class SignedMandateError(Exception):
@@ -92,6 +104,7 @@ def _key_forbidden() -> SignedMandateError:
 
 # ── Utilidades ──────────────────────────────────────────────────────────────
 
+
 def issue_payment_token(mandate_id: str, digest: str) -> dict:
     """El payment_token lo emite SIEMPRE el servidor, después de verificar (o sellar),
     atado a ESTE mandato y a ESTOS bytes firmados. El cliente nunca lo aporta."""
@@ -116,7 +129,7 @@ def parse_signed_body(raw: bytes) -> Any:
 
 
 def _parse_timestamp(text: str) -> datetime:
-    return datetime.strptime(text, _TIMESTAMP_FORMAT).replace(tzinfo=timezone.utc)
+    return datetime.strptime(text, _TIMESTAMP_FORMAT).replace(tzinfo=UTC)
 
 
 def _active_key_of(owner: str, key_id: Any) -> dict:
@@ -140,8 +153,11 @@ def _stored_constraints_as_inputs(constraints: Any) -> Any:
     if not isinstance(constraints, dict):
         return constraints
     try:
-        converted = {key: value for key, value in constraints.items()
-                     if key not in ("max_amount_per_purchase_cents", "conditions")}
+        converted = {
+            key: value
+            for key, value in constraints.items()
+            if key not in ("max_amount_per_purchase_cents", "conditions")
+        }
         converted["max_amount_per_purchase"] = cents_to_text(constraints["max_amount_per_purchase_cents"])
         converted["conditions"] = [
             {"type": condition["type"], "value": cents_to_text(condition["value_cents"])}
@@ -152,7 +168,7 @@ def _stored_constraints_as_inputs(constraints: Any) -> Any:
         return constraints
 
 
-def signing_inputs(mandate: dict, owner: Optional[str], public_key: Optional[str]) -> dict:
+def signing_inputs(mandate: dict, owner: str | None, public_key: str | None) -> dict:
     """Entradas de mandate_signing_message a partir de un mandato GUARDADO."""
     agent = mandate.get("agent")
     return {
@@ -171,14 +187,17 @@ def signing_inputs(mandate: dict, owner: Optional[str], public_key: Optional[str
 
 # ── Alta ────────────────────────────────────────────────────────────────────
 
-def build_signed_mandate(body: Any, owner_email: str) -> Tuple[dict, dict, str]:
+
+def build_signed_mandate(body: Any, owner_email: str) -> tuple[dict, dict, str]:
     """Valida y verifica un alta firmada. Devuelve (mandato a guardar, registro de
     firmante, nonce). No guarda nada: el llamador lo hace de forma atómica."""
     if not isinstance(body, dict):
         raise _unprocessable("The mandate must be a JSON object.")
     missing = [field for field in SIGNED_FORMAT_REQUIRED if field not in body]
     if missing:
-        raise _unprocessable(f"A signed mandate needs {', '.join(SIGNED_FORMAT_REQUIRED)}; missing: {', '.join(missing)}.")
+        raise _unprocessable(
+            f"A signed mandate needs {', '.join(SIGNED_FORMAT_REQUIRED)}; missing: {', '.join(missing)}."
+        )
     unknown = sorted(set(body) - SIGNED_BODY_KEYS)
     if unknown:
         # valid_until, scope, payment_token, human_pubkey, owner_email...: nada que no
@@ -236,7 +255,10 @@ def build_signed_mandate(body: Any, owner_email: str) -> Tuple[dict, dict, str]:
     mandate = {
         "mandate_id": mandate_id,
         "human": human,  # contacto (PII): no autoriza nada y no se firma
-        "agent": {"id": payload["agent_id"], **({"display_name": agent["display_name"]} if "display_name" in agent else {})},
+        "agent": {
+            "id": payload["agent_id"],
+            **({"display_name": agent["display_name"]} if "display_name" in agent else {}),
+        },
         "constraints": constraints,
         "search_fields": payload["search_fields"],
         "expires_at": payload["expires_at"],
@@ -263,7 +285,8 @@ def build_signed_mandate(body: Any, owner_email: str) -> Tuple[dict, dict, str]:
 
 # ── Verificación (ambas líneas de /verify) ──────────────────────────────────
 
-def verify_signed_mandate(mandate: dict, owner: Optional[str], signer: dict) -> Tuple[bool, str]:
+
+def verify_signed_mandate(mandate: dict, owner: str | None, signer: dict) -> tuple[bool, str]:
     """¿El mandato guardado sigue siendo exactamente lo que firmó su dueño con una
     llave suya? (ok, detalle legible). Fail-closed ante cualquier dato raro."""
     if not owner or signer.get("kind") != KIND_HUMAN:
@@ -276,7 +299,10 @@ def verify_signed_mandate(mandate: dict, owner: Optional[str], signer: dict) -> 
     try:
         message = mandate_signing_message(**signing_inputs(mandate, owner, signer["public_key"]))
     except (MandateMessageError, KeyError, TypeError, AttributeError):
-        return False, "Invalid cardholder signature: the stored mandate doesn't match the signed specification."
+        return (
+            False,
+            "Invalid cardholder signature: the stored mandate doesn't match the signed specification.",
+        )
     if message_hash(message) != signer.get("message_hash"):
         return False, "Invalid cardholder signature: the mandate changed after it was signed."
     if not verify_ed25519_bytes(signer["public_key"], message, mandate.get("signature")):
@@ -284,7 +310,7 @@ def verify_signed_mandate(mandate: dict, owner: Optional[str], signer: dict) -> 
     return True, "Valid Ed25519 cardholder signature (registered key)."
 
 
-def verify_signing_key_active(signer: dict) -> Tuple[bool, str]:
+def verify_signing_key_active(signer: dict) -> tuple[bool, str]:
     """P-01 (a): una llave revocada deja sin efecto lo que firmó (el titular re-firma)."""
     found = find_key(signer.get("key_id") or "")
     if found is None or found[1]["revoked_at"] is not None:
@@ -292,17 +318,19 @@ def verify_signing_key_active(signer: dict) -> Tuple[bool, str]:
     return True, "The key that signed the mandate is still active."
 
 
-def verify_payment_token_binding(mandate: dict, signer: dict) -> Tuple[bool, str]:
+def verify_payment_token_binding(mandate: dict, signer: dict) -> tuple[bool, str]:
     """El payment_token debe estar atado a ESTE mandato y a ESTOS bytes firmados."""
     token = mandate.get("payment_token")
     if not isinstance(token, dict):
         return False, "The mandate has no server-issued payment token."
-    if token.get("bound_mandate_id") != mandate.get("mandate_id") or token.get("bound_message_hash") != signer.get("message_hash"):
+    if token.get("bound_mandate_id") != mandate.get("mandate_id") or token.get(
+        "bound_message_hash"
+    ) != signer.get("message_hash"):
         return False, "The payment token is not bound to this signed mandate."
     return True, "Payment token bound to the signed mandate."
 
 
-def missing_signature_detail(body: Any) -> Optional[str]:
+def missing_signature_detail(body: Any) -> str | None:
     """Si `body` no trae el formato firmado completo, el motivo (422); si lo trae, None."""
     if not isinstance(body, dict):
         return "The mandate must be a JSON object."

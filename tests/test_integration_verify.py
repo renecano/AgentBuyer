@@ -9,13 +9,14 @@ Cubre lo que los tests unitarios del engine no pueden ver:
 El store es memoria a nivel de módulo, así que cada test limpia el estado
 y crea su propio mandato — ningún test depende de otro.
 """
+
 import pytest
 from fastapi.testclient import TestClient
-from tests.conftest import verify_as_service
 
-from audit.log import get_trail_events
 from api.main import app
+from audit.log import get_trail_events
 from core import mandate_store
+from tests.conftest import verify_as_service
 from tests.legacy_signing import generate_keypair, sign_payload
 from tests.storage import mandate_exists, tamper_document
 
@@ -28,7 +29,16 @@ ENGINE_RULES = {"amount", "category", "merchant", "uses", "condition.price_below
 # 4.2 (P-03): y antes del estado, el nonce único del intento (anti-replay). Este intento
 # no declara firma del agente; si la declarara, "agent_signature" iría tras agent_identity.
 # 6.3 (H1): "attempt_fresh" (intento reciente) va antes del nonce: uno viejo no reserva nonce.
-SECURITY_ORDER = ["signature", "signing_key_active", "payment_token_binding", "agent_identity", "attempt_fresh", "nonce_fresh", "status", "currency"]
+SECURITY_ORDER = [
+    "signature",
+    "signing_key_active",
+    "payment_token_binding",
+    "agent_identity",
+    "attempt_fresh",
+    "nonce_fresh",
+    "status",
+    "currency",
+]
 SECURITY_RULES = set(SECURITY_ORDER)
 # Y después del engine, el consentimiento a comprar sin la persona presente (D-16).
 CONSENT_RULE = "off_session_consent"
@@ -96,6 +106,7 @@ def rules_of(result: dict) -> list[str]:
 
 # ── Camino feliz ─────────────────────────────────────────────────────────────
 
+
 def test_approve_runs_security_then_engine_and_updates_state(client, signed_poster):
     create_mandate(signed_poster, make_mandate())
     response = verify_as_service(client, make_attempt())
@@ -105,8 +116,8 @@ def test_approve_runs_security_then_engine_and_updates_state(client, signed_post
     assert result["verdict"] == "APPROVE"
     # Seguridad primero, engine después — y todas las reglas presentes.
     rules = rules_of(result)
-    assert rules[:len(SECURITY_ORDER)] == SECURITY_ORDER
-    assert set(rules[len(SECURITY_ORDER):-2]) == ENGINE_RULES
+    assert rules[: len(SECURITY_ORDER)] == SECURITY_ORDER
+    assert set(rules[len(SECURITY_ORDER) : -2]) == ENGINE_RULES
     # 5.3: tras el consentimiento, el firewall semántico revisa TODA compra aprobable.
     assert rules[-2:] == [CONSENT_RULE, "semantic_firewall"]
 
@@ -116,11 +127,30 @@ def test_approve_runs_security_then_engine_and_updates_state(client, signed_post
     assert live_state["amount_spent_cents"] == 13000
 
 
+def test_an_engine_approve_without_a_valid_amount_is_rejected_before_buying(
+    client, signed_poster, monkeypatch
+):
+    """Defensa en profundidad (8.2): si el engine aprobara un intento sin monto válido
+    en centavos, /verify lo rechaza antes del firewall y de la reserva (no compra)."""
+    import api.verify as verify_api
+
+    create_mandate(signed_poster, make_mandate())
+    monkeypatch.setattr(
+        verify_api, "evaluate", lambda *args: {"verdict": "APPROVE", "checks": [], "reason": ""}
+    )
+    attempt = make_attempt()
+    attempt["purchase"]["amount_cents"] = "13000"  # texto, no centavos enteros
+    result = verify_as_service(client, attempt).json()
+
+    assert result["verdict"] == "REJECT"
+    assert "amount is not valid" in result["human_readable"]
+    assert client.get("/mandates/mnd_test_001").json()["live_state"]["uses_count"] == 0
+
+
 def test_uses_exhaust_after_three_approvals(client, signed_poster):
     create_mandate(signed_poster, make_mandate())
     for n in range(3):
-        result = verify_as_service(client, make_attempt(attempt_id=f"att_{n}")
-        ).json()
+        result = verify_as_service(client, make_attempt(attempt_id=f"att_{n}")).json()
         assert result["verdict"] == "APPROVE", result
 
     fourth = verify_as_service(client, make_attempt(attempt_id="att_3")).json()
@@ -143,6 +173,7 @@ def test_escalate_does_not_touch_live_state(client, signed_poster):
 
 # ── Seguridad primero: el engine ni se entera ────────────────────────────────
 
+
 def test_revoked_mandate_rejects_before_engine(client, signed_poster):
     """El trial by fire: revocar y la SIGUIENTE compra muere en status."""
     create_mandate(signed_poster, make_mandate())
@@ -160,8 +191,7 @@ def test_revoked_mandate_rejects_before_engine(client, signed_poster):
 
 def test_wrong_agent_rejects(client, signed_poster):
     create_mandate(signed_poster, make_mandate())
-    result = verify_as_service(client, make_attempt(agent_id="agt_impostor")
-    ).json()
+    result = verify_as_service(client, make_attempt(agent_id="agt_impostor")).json()
     assert result["verdict"] == "REJECT"
     failed = {c["rule"] for c in result["checks"] if not c["pass"]}
     assert failed == {"agent_identity"}
@@ -178,13 +208,13 @@ def test_mandate_without_cardholder_signature_is_not_created(client):
 
 
 def test_unknown_mandate_rejects(client):
-    result = verify_as_service(client, make_attempt(mandate_id="mnd_no_existe")
-    ).json()
+    result = verify_as_service(client, make_attempt(mandate_id="mnd_no_existe")).json()
     assert result["verdict"] == "REJECT"
     assert rules_of(result) == ["mandate_exists"]
 
 
 # ── Contratos del endpoint ───────────────────────────────────────────────────
+
 
 def test_non_dict_purchase_is_422_before_engine(client, signed_poster):
     create_mandate(signed_poster, make_mandate())
@@ -218,6 +248,7 @@ def test_verification_events_are_recorded(client, signed_poster):
 
 # ── Seed de la demo ──────────────────────────────────────────────────────────
 
+
 def test_no_mandate_is_preloaded_on_startup(auth_headers):
     """7.2 (P-11): el arranque ya no carga ni sella un mandato semilla."""
     with TestClient(app, headers=auth_headers) as fresh_client:
@@ -227,20 +258,31 @@ def test_no_mandate_is_preloaded_on_startup(auth_headers):
 
 # ── Mandato firmado por el titular (payload del wizard desde el 3.4) ────────
 
+
 def test_cardholder_signed_mandate_passes_real_ed25519_verification(client, signed_poster):
     """3.5: el servidor ya no firma por el usuario. El titular firma con la llave de su
     dispositivo; /verify reconstruye el mensaje y lo verifica, y alterar las
     constraints guardadas rompe la verificación."""
     create_mandate(signed_poster, make_mandate(mandate_id="mnd_signed"))
 
-    approved = verify_as_service(client, make_attempt(mandate_id="mnd_signed", attempt_id="att_signed_1")).json()
+    approved = verify_as_service(
+        client, make_attempt(mandate_id="mnd_signed", attempt_id="att_signed_1")
+    ).json()
     signature_check = next(check for check in approved["checks"] if check["rule"] == "signature")
     assert approved["verdict"] == "APPROVE"
-    assert signature_check == {"rule": "signature", "pass": True,
-                               "detail": "Valid Ed25519 cardholder signature (registered key)."}
+    assert signature_check == {
+        "rule": "signature",
+        "pass": True,
+        "detail": "Valid Ed25519 cardholder signature (registered key).",
+    }
 
-    tamper_document("mnd_signed", lambda document: document["constraints"].__setitem__("max_amount_per_purchase_cents", 9999900))
-    tampered = verify_as_service(client, make_attempt(mandate_id="mnd_signed", attempt_id="att_signed_2")).json()
+    tamper_document(
+        "mnd_signed",
+        lambda document: document["constraints"].__setitem__("max_amount_per_purchase_cents", 9999900),
+    )
+    tampered = verify_as_service(
+        client, make_attempt(mandate_id="mnd_signed", attempt_id="att_signed_2")
+    ).json()
     assert tampered["verdict"] == "REJECT"
     assert next(check for check in tampered["checks"] if check["rule"] == "signature")["pass"] is False
 
@@ -251,6 +293,7 @@ def test_cardholder_signed_mandate_passes_real_ed25519_verification(client, sign
 # caracteres ("Firma presente y estructurada."). Después (2.x-3.4) esas firmas se
 # rechazaban en /verify. Desde el 3.5 ni siquiera crean el mandato: el único alta es
 # la firma del titular con su llave registrada. Estos casos lo congelan.
+
 
 def client_signed(mandate_id: str, signing_priv: str, declared_pub) -> dict:
     """Mandato firmado por el CLIENTE con una llave propia NO registrada (camino legado)."""
@@ -290,8 +333,13 @@ def test_no_signature_check_ever_passes_without_verifying(client, signed_poster)
     (los textos de las ramas que aprobaban sin verificar), ni con una firma alterada."""
     create_mandate(signed_poster, make_mandate(mandate_id="mnd_text"))
     for index, signature in enumerate(["x", "ab" * 64]):
-        tamper_document("mnd_text", lambda document: document.__setitem__("signature", signature))
-        result = verify_as_service(client, make_attempt(mandate_id="mnd_text", attempt_id=f"att_text_{index}")).json()
+        tamper_document(
+            "mnd_text",
+            lambda document, signature=signature: document.__setitem__("signature", signature),
+        )
+        result = verify_as_service(
+            client, make_attempt(mandate_id="mnd_text", attempt_id=f"att_text_{index}")
+        ).json()
         check = next(item for item in result["checks"] if item["rule"] == "signature")
         assert result["verdict"] == "REJECT" and check["pass"] is False
         assert check["detail"] not in {"Firma presente y estructurada.", "Firma presente y verificada."}

@@ -6,7 +6,7 @@ evaluación existente. Lo único que sí se re-verifica es el estado vivo del
 mandato — una persona jamás puede aprobar sobre un mandato revocado/expirado.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -20,7 +20,6 @@ from core.db_schema import escalation_decisions as ESCALATION_DECISIONS
 from core.mandate_store import apply_approved_purchase, get_mandate, get_mandate_signer
 from core.money import is_cents
 from core.signed_mandates import KIND_HUMAN, verify_signing_key_active
-
 
 router = APIRouter()
 
@@ -108,28 +107,37 @@ def approve_escalation(
         "summary": verification.get("summary", ""),
     }
 
-    amount_cents = verification.get("amount_cents")
-    if decision == "approve" and (not is_cents(amount_cents) or amount_cents <= 0):
+    recorded_amount = verification.get("amount_cents")
+    amount_cents = recorded_amount if is_cents(recorded_amount) and recorded_amount > 0 else None
+    if decision == "approve" and amount_cents is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="The escalation did not record a verifiable amount; it cannot be approved.",
         )
     verdict = "APPROVE" if decision == "approve" else "REJECT"
-    human_readable = ("Purchase approved by human review after escalation." if decision == "approve"
-                      else "Purchase declined by human review after escalation.")
+    human_readable = (
+        "Purchase approved by human review after escalation."
+        if decision == "approve"
+        else "Purchase declined by human review after escalation."
+    )
     outcome = "APPROVED" if decision == "approve" else "DECLINED"
-    decided_at = datetime.now(timezone.utc).isoformat()
+    decided_at = datetime.now(UTC).isoformat()
 
     # 6.3 (H2): la decisión, la compra y su evento del ledger son UNA transacción, y la
     # decisión tiene al intento como clave primaria. Antes "¿ya hay decisión?" y "aplicar
     # la compra" eran pasos separados: dos aprobaciones simultáneas cobraban dos veces.
     try:
         with write_tx() as connection:
-            connection.execute(insert(ESCALATION_DECISIONS).values(
-                attempt_id=attempt_id, mandate_id=mandate_id, decision=decision,
-                decided_by=principal.subject, decided_at=decided_at,
-            ))
-            if decision == "approve":
+            connection.execute(
+                insert(ESCALATION_DECISIONS).values(
+                    attempt_id=attempt_id,
+                    mandate_id=mandate_id,
+                    decision=decision,
+                    decided_by=principal.subject,
+                    decided_at=decided_at,
+                )
+            )
+            if decision == "approve" and amount_cents is not None:
                 # Exactamente el mismo efecto que un APPROVE del flujo normal.
                 apply_approved_purchase(mandate_id, amount_cents, connection=connection)
             append_entry(
@@ -162,10 +170,7 @@ def approve_escalation(
             {
                 "rule": "human_review",
                 "pass": decision == "approve",
-                "detail": (
-                    "Approved by a person." if decision == "approve"
-                    else "Declined by a person."
-                ),
+                "detail": ("Approved by a person." if decision == "approve" else "Declined by a person."),
             },
             {"rule": "status", "pass": True, "detail": "Mandate active at the time of review."},
         ],

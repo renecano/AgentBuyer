@@ -1,6 +1,7 @@
 """OTP de email endurecido (api/auth.py + core/email_otp.py): TTL, uso único,
 límite de intentos, rate limit por destino y el código jamás expuesto fuera del
 cuerpo del correo (salvo AUTH_DEV_MODE=true)."""
+
 import email as email_lib
 import time
 
@@ -9,8 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.auth as auth_api
-import core.notifications as notifications
 from api.main import app
+from core import notifications
 from core.auth_tokens import ISSUER, decode_access_token
 from core.email_otp import EmailOtpService
 
@@ -38,8 +39,12 @@ def clock():
 def otp(monkeypatch, clock):
     monkeypatch.delenv("AUTH_DEV_MODE", raising=False)
     service = EmailOtpService(
-        ttl_seconds=TTL, max_attempts=MAX_ATTEMPTS, resend_cooldown_seconds=COOLDOWN,
-        max_sends_per_window=MAX_SENDS, send_window_seconds=WINDOW, clock=clock,
+        ttl_seconds=TTL,
+        max_attempts=MAX_ATTEMPTS,
+        resend_cooldown_seconds=COOLDOWN,
+        max_sends_per_window=MAX_SENDS,
+        send_window_seconds=WINDOW,
+        clock=clock,
     )
     monkeypatch.setattr(auth_api, "otp_service", service)
     return service
@@ -77,6 +82,7 @@ def wrong(code: str) -> str:
 
 
 # ── code_demo solo con AUTH_DEV_MODE=true ───────────────────────────────────
+
 
 @pytest.mark.parametrize("flag", [None, "", "false", "1", "yes", "on"])
 def test_start_never_returns_code_without_dev_flag(client, outbox, monkeypatch, flag):
@@ -119,6 +125,7 @@ def test_dev_mode_returns_code_even_without_smtp(client, monkeypatch):
 
 # ── Uso único y TTL ─────────────────────────────────────────────────────────
 
+
 def test_valid_code_is_single_use(client, outbox):
     start(client)
     code = outbox[-1]["code"]
@@ -148,6 +155,7 @@ def test_expired_code_is_rejected(client, outbox, clock):
 
 # ── Límite de intentos ──────────────────────────────────────────────────────
 
+
 def test_failed_attempts_limit_invalidates_code(client, outbox):
     start(client)
     code = outbox[-1]["code"]
@@ -166,6 +174,7 @@ def test_failed_attempts_limit_invalidates_code(client, outbox):
 
 
 # ── Rate limit por destino ──────────────────────────────────────────────────
+
 
 def test_resend_cooldown(client, outbox, clock):
     assert start(client).status_code == 200
@@ -218,6 +227,7 @@ def test_new_code_replaces_previous_one(client, outbox, clock):
 
 # ── Validación y superficie retirada ────────────────────────────────────────
 
+
 def test_invalid_email_is_rejected(client, outbox):
     assert start(client, "not-an-email").status_code == 422
     assert start(client, "a@b.com\r\nBcc: victim@example.com").status_code == 422
@@ -226,7 +236,10 @@ def test_invalid_email_is_rejected(client, outbox):
 
 def test_sms_login_endpoints_are_gone(client):
     assert client.post("/auth/sms/start", json={"phone_number": "+520000000000"}).status_code == 404
-    assert client.post("/auth/sms/check", json={"phone_number": "+520000000000", "code": "000000"}).status_code == 404
+    assert (
+        client.post("/auth/sms/check", json={"phone_number": "+520000000000", "code": "000000"}).status_code
+        == 404
+    )
 
 
 def test_otp_policy_env_values_are_validated(monkeypatch):
@@ -241,6 +254,7 @@ def test_otp_policy_env_values_are_validated(monkeypatch):
 
 
 # ── El código solo viaja en el cuerpo del correo ────────────────────────────
+
 
 def test_real_email_carries_code_only_in_body(client, monkeypatch, capsys):
     """Envío real (enviar_token_otp) contra un SMTP simulado."""
@@ -283,6 +297,7 @@ def test_real_email_carries_code_only_in_body(client, monkeypatch, capsys):
 
 
 # ── Access token emitido al verificar ───────────────────────────────────────
+
 
 def test_successful_check_returns_valid_access_token(client, outbox, monkeypatch):
     secret = "otp-endpoint-test-secret-0123456789-abcdefghij"

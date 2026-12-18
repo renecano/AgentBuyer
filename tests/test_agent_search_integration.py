@@ -1,5 +1,6 @@
 """Integración del descubrimiento real: /merchant/search y /agent/run con
 search_fields. La red SIEMPRE va mockeada (se parcha _call_web_search)."""
+
 import json
 
 import pytest
@@ -9,10 +10,20 @@ from api.main import app
 from core import mandate_store, merchant_search
 
 WEB_OFFERS = [
-    {"merchant": "Despegar", "price": 55.95, "currency": "USD",
-     "details": "Aeromexico NLU-CUN directo", "url": "https://despegar.example/1"},
-    {"merchant": "Kayak", "price": 54.71, "currency": "USD",
-     "details": "Aeromexico MEX-CUN 22:00", "url": "https://kayak.example/2"},
+    {
+        "merchant": "Despegar",
+        "price": 55.95,
+        "currency": "USD",
+        "details": "Aeromexico NLU-CUN directo",
+        "url": "https://despegar.example/1",
+    },
+    {
+        "merchant": "Kayak",
+        "price": 54.71,
+        "currency": "USD",
+        "details": "Aeromexico MEX-CUN 22:00",
+        "url": "https://kayak.example/2",
+    },
 ]
 
 SEARCH_FIELDS = {"origin": "MEX", "destination": "CUN", "departure_date": "2026-09-15"}
@@ -55,16 +66,26 @@ def test_merchant_search_endpoint_returns_offers(client, monkeypatch, auth_heade
 
 
 def test_merchant_search_endpoint_validates_body(client, auth_headers):
-    assert client.post(
-        "/merchant/search", json={"category": "yates", "fields": {}}, headers=auth_headers
-    ).status_code == 422
-    assert client.post(
-        "/merchant/search", json={"category": "flights", "fields": "x"}, headers=auth_headers
-    ).status_code == 422
-    assert client.post(
-        "/merchant/search", json={"category": "flights", "fields": SEARCH_FIELDS, "max_results": 99},
-        headers=auth_headers,
-    ).status_code == 422
+    assert (
+        client.post(
+            "/merchant/search", json={"category": "yates", "fields": {}}, headers=auth_headers
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/merchant/search", json={"category": "flights", "fields": "x"}, headers=auth_headers
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/merchant/search",
+            json={"category": "flights", "fields": SEARCH_FIELDS, "max_results": 99},
+            headers=auth_headers,
+        ).status_code
+        == 422
+    )
 
 
 def test_agent_run_uses_web_offers_when_search_fields_present(client, signed_poster, monkeypatch):
@@ -87,6 +108,7 @@ def test_agent_run_uses_web_offers_when_search_fields_present(client, signed_pos
 
 def test_agent_run_reports_no_offers_when_search_fails(client, signed_poster, monkeypatch):
     """Sin catálogo demo de respaldo: si la búsqueda falla, NO se inventa nada."""
+
     def broken(prompt):
         raise RuntimeError("sin red")
 
@@ -114,13 +136,28 @@ def test_agent_run_without_search_fields_reports_no_offers(client, signed_poster
 
 
 HOTEL_OFFERS = [
-    {"merchant": "Expedia", "price": 89.0, "currency": "USD",
-     "details": "Hotel Azur Real — Centro, desayuno incluido", "url": "https://expedia.example/h1"},
-    {"merchant": "Despegar", "price": 74.5, "currency": "USD",
-     "details": "Amérian Córdoba Park Hotel", "url": "https://despegar.example/h2"},
+    {
+        "merchant": "Expedia",
+        "price": 89.0,
+        "currency": "USD",
+        "details": "Hotel Azur Real — Centro, desayuno incluido",
+        "url": "https://expedia.example/h1",
+    },
+    {
+        "merchant": "Despegar",
+        "price": 74.5,
+        "currency": "USD",
+        "details": "Amérian Córdoba Park Hotel",
+        "url": "https://despegar.example/h2",
+    },
 ]
 
-HOTEL_FIELDS = {"destination": "Cordoba, Argentina", "check_in": "2026-09-15", "check_out": "2026-09-18", "nights": 3}
+HOTEL_FIELDS = {
+    "destination": "Cordoba, Argentina",
+    "check_in": "2026-09-15",
+    "check_out": "2026-09-18",
+    "nights": 3,
+}
 
 
 def hotel_mandate() -> dict:
@@ -133,9 +170,11 @@ def hotel_mandate() -> dict:
 def test_agent_run_buys_hotels_with_stored_fields(client, signed_poster, monkeypatch):
     """Mandato de hoteles: descubre con la categoría correcta y compra la más barata."""
     prompts = []
+
     def fake_search(prompt):
         prompts.append(prompt)
         return json.dumps(HOTEL_OFFERS)
+
     monkeypatch.setattr(merchant_search, "_call_web_search", fake_search)
     signed_poster.create(hotel_mandate())
 

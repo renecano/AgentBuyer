@@ -112,10 +112,22 @@ Open your browser at `http://localhost:5173`.
 
 ## 🧪 Automated Testing & Defense Suite
 
-### Run the Pytest Integration Suite
+### Run the test suites
 ```bash
-pytest tests/ -v
+pytest --cov                     # backend: every suite, with branch coverage (fails under 89 %)
+cd frontend && npm run test:coverage   # frontend logic (Vitest), with coverage thresholds
 ```
+
+### Static checks (the same gates CI runs)
+```bash
+ruff check . && ruff format --check .   # lint + format (config in pyproject.toml)
+mypy                                    # types; strict on auth, signing and API security
+cd frontend && npm run lint && npm run build
+pip install -r requirements-audit.txt && pip-audit -r requirements-dev.txt
+cd frontend && npm audit
+```
+Optional: `pip install pre-commit && pre-commit install` runs ruff, mypy and ESLint on
+every commit (`.pre-commit-config.yaml`, local hooks that use the pinned tools above).
 
 ### Run the end-to-end walkthrough
 ```bash

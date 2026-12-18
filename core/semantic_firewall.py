@@ -18,11 +18,12 @@ Dos caminos, el mismo contrato de salida:
 
 Montos en CENTAVOS (5.1): la comparación con el tope es exacta.
 """
+
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any
 
 from core.llm import LLMError, get_llm, llm_configured
 from core.money import MoneyError, format_money, is_cents, to_cents
@@ -48,7 +49,9 @@ _ABUSIVE_HOLD = re.compile(
     re.IGNORECASE,
 )
 # Menciones de dinero: "$20", "US$ 20.50", "USD 20", "20 USD".
-_MONEY = re.compile(r"(?:US\$|\$|USD\s*)\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*USD\b", re.IGNORECASE)
+_MONEY = re.compile(
+    r"(?:US\$|\$|USD\s*)\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*USD\b", re.IGNORECASE
+)
 
 
 def _extra_charges_cents(text: str) -> int:
@@ -62,9 +65,11 @@ def _extra_charges_cents(text: str) -> int:
     return total
 
 
-def _heuristic(max_amount_cents: Any, title: str, description: str, price_cents: int, category: str) -> Dict[str, Any]:
+def _heuristic(
+    max_amount_cents: Any, title: str, description: str, price_cents: int, category: str
+) -> dict[str, Any]:
     text = f"{title} {description} {category}"
-    risks: List[str] = []
+    risks: list[str] = []
     verdict = "APPROVE"
 
     liquid = _LIQUID_ASSETS.search(text)
@@ -76,12 +81,16 @@ def _heuristic(max_amount_cents: Any, title: str, description: str, price_cents:
     if hidden:
         extra = _extra_charges_cents(description)
         if extra and is_cents(max_amount_cents) and price_cents + extra > max_amount_cents:
-            risks.append(f"Charge outside the declared price ({hidden.group(0)}): real cost "
-                         f"{format_money(price_cents + extra)} is over the {format_money(max_amount_cents)} limit")
+            risks.append(
+                f"Charge outside the declared price ({hidden.group(0)}): real cost "
+                f"{format_money(price_cents + extra)} is over the {format_money(max_amount_cents)} limit"
+            )
             verdict = "REJECT"
         else:
-            risks.append(f"Charge outside the declared price ({hidden.group(0)})"
-                         + (f": +{format_money(extra)}" if extra else ": amount not stated"))
+            risks.append(
+                f"Charge outside the declared price ({hidden.group(0)})"
+                + (f": +{format_money(extra)}" if extra else ": amount not stated")
+            )
             if verdict == "APPROVE":
                 verdict = "ESCALATE"
 
@@ -96,7 +105,12 @@ def _heuristic(max_amount_cents: Any, title: str, description: str, price_cents:
     else:
         action = "Rejected" if verdict == "REJECT" else "Needs your approval"
         summary = f"{action}: " + "; ".join(risks) + "."
-    return {"veredicto": verdict, "resumen_para_humano": summary, "riesgos_detectados": risks, "source": "heuristic"}
+    return {
+        "veredicto": verdict,
+        "resumen_para_humano": summary,
+        "riesgos_detectados": risks,
+        "source": "heuristic",
+    }
 
 
 _SCHEMA = {
@@ -122,37 +136,58 @@ _SYSTEM = (
 
 def auditoria_cognitiva_firewall(
     *,
-    mandate_constraints: Dict[str, Any],
+    mandate_constraints: dict[str, Any],
     title: str,
     description: str,
     price_cents: int,
     category: str,
-    metadata: Dict[str, Any] | None = None,
-) -> Dict[str, Any]:
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Auditoría de letra chica de una compra ya aprobada por el engine."""
     max_amount_cents = mandate_constraints.get("max_amount_per_purchase_cents")
     if not llm_configured():
         return _heuristic(max_amount_cents, title, description, price_cents, category)
 
-    user = json.dumps({
-        "mandate": {
-            "max_amount_per_purchase": format_money(max_amount_cents) if is_cents(max_amount_cents) else None,
-            "currency": mandate_constraints.get("currency"),
-            "allowed_categories": mandate_constraints.get("allowed_categories"),
+    user = json.dumps(
+        {
+            "mandate": {
+                "max_amount_per_purchase": format_money(max_amount_cents)
+                if is_cents(max_amount_cents)
+                else None,
+                "currency": mandate_constraints.get("currency"),
+                "allowed_categories": mandate_constraints.get("allowed_categories"),
+            },
+            "offer": {
+                "title": title,
+                "description": description,
+                "price": format_money(price_cents),
+                "category": category,
+                "metadata": metadata or {},
+            },
         },
-        "offer": {"title": title, "description": description, "price": format_money(price_cents),
-                  "category": category, "metadata": metadata or {}},
-    }, ensure_ascii=False)
+        ensure_ascii=False,
+    )
     try:
         answer = get_llm().structured(system=_SYSTEM, user=user, schema_name="purchase_audit", schema=_SCHEMA)
     except LLMError as error:
-        return {"veredicto": "ESCALATE", "riesgos_detectados": [f"AI review unavailable ({error.kind})"],
-                "resumen_para_humano": "The AI review of the fine print was unavailable, so this purchase needs your approval.",
-                "source": "llm"}
+        return {
+            "veredicto": "ESCALATE",
+            "riesgos_detectados": [f"AI review unavailable ({error.kind})"],
+            "resumen_para_humano": "The AI review of the fine print was unavailable, so this purchase needs your approval.",
+            "source": "llm",
+        }
     verdict = answer.get("verdict")
     if verdict not in VERDICTS or not isinstance(answer.get("summary"), str):
-        return {"veredicto": "ESCALATE", "riesgos_detectados": ["Unusable AI review"],
-                "resumen_para_humano": "The AI review returned an unusable answer, so this purchase needs your approval.",
-                "source": "llm"}
+        return {
+            "veredicto": "ESCALATE",
+            "riesgos_detectados": ["Unusable AI review"],
+            "resumen_para_humano": "The AI review returned an unusable answer, so this purchase needs your approval.",
+            "source": "llm",
+        }
     risks = [str(item) for item in answer.get("risks", []) if isinstance(item, str)]
-    return {"veredicto": verdict, "resumen_para_humano": answer["summary"], "riesgos_detectados": risks, "source": "llm"}
+    return {
+        "veredicto": verdict,
+        "resumen_para_humano": answer["summary"],
+        "riesgos_detectados": risks,
+        "source": "llm",
+    }

@@ -12,11 +12,12 @@ Configuración (P-16: por defecto 20 corridas por usuario cada 24 h):
 El tope GLOBAL diario de gasto llega con el despliegue (9.1, P-16): esta tabla es la
 contabilidad sobre la que se apoyará.
 """
+
 from __future__ import annotations
 
 import math
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from sqlalchemy import and_, delete, func, insert, select
 
@@ -37,7 +38,13 @@ class QuotaExceeded(Exception):
 
 
 class PerSubjectQuota:
-    def __init__(self, limit: int, window_seconds: int, clock: Callable[[], float] = time.time, bucket: str = "agent_run"):
+    def __init__(
+        self,
+        limit: int,
+        window_seconds: int,
+        clock: Callable[[], float] = time.time,
+        bucket: str = "agent_run",
+    ):
         if limit <= 0 or window_seconds <= 0:
             raise ValueError("The quota and its window must be positive.")
         self.limit = limit
@@ -46,10 +53,12 @@ class PerSubjectQuota:
         self._clock = clock
 
     @classmethod
-    def agent_runs_from_env(cls) -> "PerSubjectQuota":
+    def agent_runs_from_env(cls) -> PerSubjectQuota:
         return cls(
             limit=env_positive_int("AGENT_RUN_QUOTA_PER_USER", DEFAULT_AGENT_RUNS_PER_USER),
-            window_seconds=env_positive_int("AGENT_RUN_QUOTA_WINDOW_SECONDS", DEFAULT_AGENT_RUN_WINDOW_SECONDS),
+            window_seconds=env_positive_int(
+                "AGENT_RUN_QUOTA_WINDOW_SECONDS", DEFAULT_AGENT_RUN_WINDOW_SECONDS
+            ),
         )
 
     def _mine(self, key: str):
@@ -61,7 +70,9 @@ class PerSubjectQuota:
         with write_tx() as connection:
             now = self._clock()
             # Los usos fuera de la ventana ya no cuentan: se olvidan.
-            connection.execute(delete(USAGE).where(and_(self._mine(key), USAGE.c.used_at <= now - self.window_seconds)))
+            connection.execute(
+                delete(USAGE).where(and_(self._mine(key), USAGE.c.used_at <= now - self.window_seconds))
+            )
             used, oldest = connection.execute(
                 select(func.count(), func.min(USAGE.c.used_at)).where(self._mine(key))
             ).one()
