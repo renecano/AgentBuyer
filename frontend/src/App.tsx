@@ -26,7 +26,12 @@ type Constraints = {
   allowed_merchants?: string[];
   max_uses?: number;
   conditions?: Condition[];
+  /** 8.3: presupuesto del mes calendario UTC (solo mandatos v2 que lo firmaron). */
+  monthly_budget_cents?: number;
 };
+
+/** 8.3: uso del mes calendario UTC en curso (lo que compara el engine con el presupuesto). */
+type MonthUsage = { month: string; uses: number; spent_cents: number };
 
 type SearchFields = {
   origin?: string;
@@ -38,6 +43,7 @@ type MandateRecord = {
   // key_id: solo en mandatos firmados por el titular con la llave de su dispositivo (3.4).
   mandate: { mandate_id: string; human?: { name?: string }; agent?: { id?: string }; constraints?: Constraints; search_fields?: SearchFields; key_id?: string };
   live_state: LiveState;
+  month_usage?: MonthUsage;
 };
 
 type Flight = { id: string; route: string; price_cents: number; category: string; merchant_id: string; merchant?: string; details?: string; url?: string; source?: "web" };
@@ -622,6 +628,14 @@ function MissionControl({ mandateId, onCreateNew, onRestartDemo, onNavigate, aut
             <div><span>MERCHANT</span><strong>{constraints.allowed_merchants?.[0] ? displayName(constraints.allowed_merchants[0]) : "—"}</strong></div>
             <div><span>USES</span><strong>{mandate ? `${mandate.live_state.uses_count}/${constraints.max_uses ?? "—"}` : "—"}</strong></div>
             <div><span>CONDITION</span><strong>price &lt; {amount(priceLimit, constraints.currency)}</strong></div>
+            <div title="Spent in the current calendar month (UTC) against the signed monthly budget">
+              <span>THIS MONTH (UTC)</span>
+              <strong data-testid="month-spend">{mandate?.month_usage
+                ? constraints.monthly_budget_cents !== undefined
+                  ? `${amount(mandate.month_usage.spent_cents, constraints.currency)} of ${amount(constraints.monthly_budget_cents, constraints.currency)}`
+                  : `${amount(mandate.month_usage.spent_cents, constraints.currency)} · no budget`
+                : "—"}</strong>
+            </div>
           </div>
         </section>
 

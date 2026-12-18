@@ -28,6 +28,7 @@ from core.mandate_store import (
     get_mandate as store_get_mandate,
     list_mandates,
     mandate_store,
+    period_usage,
     revoke_mandate as store_revoke_mandate,
 )
 from core.signed_mandates import (
@@ -206,14 +207,27 @@ def api_list_mandates(principal: Principal = Depends(require_principal)):
     """Los mandatos del usuario ({mandate, live_state}, como GET /mandates/{id}); un
     admin ve todos. 7.2: antes devolvía TODOS los mandatos del sistema a cualquier
     usuario autenticado (con restricciones, búsquedas y payment_token ajenos)."""
-    return list_mandates(None if is_admin(principal) else owner_email_for(principal))
+    return [
+        _with_month_usage(record)
+        for record in list_mandates(None if is_admin(principal) else owner_email_for(principal))
+    ]
+
+
+def _with_month_usage(record: dict) -> dict:
+    """8.3: lo gastado y usado en el mes calendario UTC en curso, lo mismo que compara el
+    engine con el presupuesto mensual firmado (Mission Control y la cuenta lo muestran)."""
+    usage = period_usage(record["mandate"]["mandate_id"])
+    return {
+        **record,
+        "month_usage": {"month": usage["month"], "uses": usage["uses"], "spent_cents": usage["spent_cents"]},
+    }
 
 
 @app.get("/mandates/{mandate_id}")
 def api_get_mandate(mandate_id: str, principal: Principal = Depends(require_mandate_access)):
     rec = store_get_mandate(mandate_id)
     if rec is not None:
-        return rec
+        return _with_month_usage(rec)
     raise HTTPException(status_code=404, detail="Mandate not found")
 
 

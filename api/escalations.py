@@ -6,6 +6,7 @@ evaluación existente. Lo único que sí se re-verifica es el estado vivo del
 mandato — una persona jamás puede aprobar sobre un mandato revocado/expirado.
 """
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,11 +18,13 @@ from api.security import Principal, require_mandate_access
 from audit.log import append_entry, get_trail_events
 from core.db import write_tx
 from core.db_schema import escalation_decisions as ESCALATION_DECISIONS
-from core.mandate_store import apply_approved_purchase, get_mandate, get_mandate_signer
+from core.mandate_store import apply_approved_purchase, get_mandate, get_mandate_owner, get_mandate_signer
 from core.money import is_cents
+from core.notifications import PurchaseReceipt, deliver_purchase_receipt
 from core.signed_mandates import KIND_HUMAN, verify_signing_key_active
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _OVERRIDE_TYPES = {"human_override_approved", "human_override_declined"}
 
@@ -39,6 +42,41 @@ def _existing_override(attempt_id: str) -> dict | None:
         if event.get("type") in _OVERRIDE_TYPES:
             return event
     return None
+
+
+def _send_escalation_receipt(
+    record: dict, attempt_id: str, amount_cents: int, verification: dict, override_event: dict
+) -> None:
+    """Recibo de la compra que aprobó la persona, con los datos que registró /verify al
+    escalarla. Una escalación registrada antes del 8.3 no los tiene: sin comercio ni
+    moneda verificados no se inventa un recibo (se deja en el log)."""
+    mandate = record["mandate"]
+    mandate_id = mandate.get("mandate_id", "")
+    purchase = verification.get("purchase")
+    if (
+        not isinstance(purchase, dict)
+        or not isinstance(purchase.get("merchant_id"), str)
+        or not isinstance(purchase.get("currency"), str)
+    ):
+        logger.info("receipt for %s not sent: skipped (no purchase data recorded at escalation)", attempt_id)
+        return
+    deliver_purchase_receipt(
+        PurchaseReceipt(
+            recipient_email=get_mandate_owner(mandate_id) or "",
+            mandate_id=mandate_id,
+            attempt_id=attempt_id,
+            description=purchase.get("description") or "—",
+            merchant_name=purchase.get("merchant_name") or purchase["merchant_id"],
+            merchant_id=purchase["merchant_id"],
+            amount_cents=amount_cents,
+            currency=purchase["currency"],
+            authorized_at=override_event["timestamp"],
+            offer_url=purchase.get("offer_url"),
+            ledger_event_id=override_event["event_id"],
+            holder_name=(mandate.get("human") or {}).get("display_name"),
+            approved_by_person=True,
+        )
+    )
 
 
 @router.post("/mandates/{mandate_id}/approve_escalation")
@@ -126,6 +164,7 @@ def approve_escalation(
     # 6.3 (H2): la decisión, la compra y su evento del ledger son UNA transacción, y la
     # decisión tiene al intento como clave primaria. Antes "¿ya hay decisión?" y "aplicar
     # la compra" eran pasos separados: dos aprobaciones simultáneas cobraban dos veces.
+    override_event: dict | None = None
     try:
         with write_tx() as connection:
             connection.execute(
@@ -140,7 +179,7 @@ def approve_escalation(
             if decision == "approve" and amount_cents is not None:
                 # Exactamente el mismo efecto que un APPROVE del flujo normal.
                 apply_approved_purchase(mandate_id, amount_cents, connection=connection)
-            append_entry(
+            override_event = append_entry(
                 {
                     "type": "human_override_approved" if decision == "approve" else "human_override_declined",
                     "mandate_id": mandate_id,
@@ -160,6 +199,11 @@ def approve_escalation(
             status_code=status.HTTP_409_CONFLICT,
             detail="This attempt was already reviewed by a person.",
         ) from None
+
+    # 8.3: una escalación aprobada avisa al dueño igual que una compra aprobada sola. Va
+    # DESPUÉS de la transacción: el recibo nunca deshace ni rompe la decisión humana.
+    if decision == "approve" and amount_cents is not None and override_event is not None:
+        _send_escalation_receipt(record, attempt_id, amount_cents, verification, override_event)
 
     # Misma forma que la respuesta de /verify para que el front la renderice igual.
     return {

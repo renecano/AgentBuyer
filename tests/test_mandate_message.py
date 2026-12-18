@@ -296,6 +296,7 @@ def test_el_purpose_firmado_es_el_que_separa_los_dominios():
     payload, signature = _base()
     relabeled = {**payload, "purpose": REGISTER_KEY_PURPOSE}
     assert not verify_ed25519_bytes(PUBLIC, canonicalize(relabeled), signature)
-    # Y el builder no permite elegir el purpose: no es una entrada.
-    with pytest.raises(TypeError):
+    # Y el builder solo acepta las versiones del mandato (8.3): ningún otro dominio.
+    with pytest.raises(MandateMessageError) as caught:
         mandate_signing_payload(**SHARED["vectors"][0]["inputs"], purpose=REGISTER_KEY_PURPOSE)
+    assert caught.value.field == "purpose"

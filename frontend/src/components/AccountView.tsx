@@ -8,7 +8,9 @@ type AuditEvent = {
 };
 type MandateRecord = {
   live_state: { status: MandateStatus; uses_count: number; amount_spent_cents: number };
-  mandate: { human?: { id?: string; display_name?: string }; constraints?: { max_uses?: number; currency?: string } };
+  mandate: { human?: { id?: string; display_name?: string }; constraints?: { max_uses?: number; currency?: string; monthly_budget_cents?: number } };
+  /** 8.3: uso del mes calendario UTC en curso. */
+  month_usage?: { month: string; uses: number; spent_cents: number };
 };
 type DisputeClaim = {
   dispute_id: string; attempt_id: string; verdict?: string;
@@ -155,6 +157,9 @@ export default function AccountView({ mandateId }: { mandateId: string }) {
         <section className="account-summary">
           <div><span>PERMISSION STATUS</span><b className={`account-status account-${status.toLowerCase()}`}>{status}</b></div>
           <div><span>SPENT SO FAR</span><strong>{amount(mandate?.live_state.amount_spent_cents ?? 0, mandate?.mandate.constraints?.currency)}</strong></div>
+          <div><span>SPENT THIS MONTH (UTC)</span><strong>{mandate?.month_usage
+            ? `${amount(mandate.month_usage.spent_cents, mandate.mandate.constraints?.currency)}${mandate.mandate.constraints?.monthly_budget_cents !== undefined ? ` of ${amount(mandate.mandate.constraints.monthly_budget_cents, mandate.mandate.constraints.currency)}` : " · no budget"}`
+            : "—"}</strong></div>
           <div><span>PURCHASES USED</span><strong>{mandate ? `${mandate.live_state.uses_count}/${mandate.mandate.constraints?.max_uses ?? "—"}` : "—"}</strong></div>
         </section>
         <section className="timeline-panel"><div className="panel-title"><span>SATURDAY'S DECISIONS</span><small>{events.length} EVENTS</small></div>

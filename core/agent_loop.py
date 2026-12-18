@@ -259,6 +259,9 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
         "created_at": verify_api.attempt_timestamp(verify_api._utcnow()),
         "purchase": {
             "merchant_id": selected_flight["merchant_id"],
+            # 8.3: el nombre que mostró la oferta viaja en el intento (firmado por el
+            # agente) para que el recibo de una escalación aprobada lo muestre igual.
+            "merchant_name": str(selected_flight.get("merchant") or selected_flight["merchant_id"]),
             "category": selected_flight["category"],
             "amount_cents": selected_flight["price_cents"],
             "currency": (mandate.get("constraints") or {}).get("currency", "USD"),
@@ -335,35 +338,25 @@ def run_agent(mandate_id: str, search_fields: dict | None = None, scenario: str 
         # datos REALES (los que verificó /verify y registró el ledger) y para el DUEÑO
         # verificado del mandato (no el `human.email` que manda el cliente, sin firmar).
         from core.mandate_store import get_mandate_owner
-        from core.notifications import PurchaseReceipt, send_purchase_receipt
+        from core.notifications import PurchaseReceipt, deliver_purchase_receipt
 
         purchase = attempt["purchase"]
-        try:
-            receipt_result = send_purchase_receipt(
-                PurchaseReceipt(
-                    recipient_email=get_mandate_owner(mandate_id) or "",
-                    mandate_id=mandate_id,
-                    attempt_id=attempt_id,
-                    description=purchase["description"],
-                    merchant_name=str(selected_flight.get("merchant") or purchase["merchant_id"]),
-                    merchant_id=purchase["merchant_id"],
-                    amount_cents=purchase["amount_cents"],
-                    currency=purchase["currency"],
-                    authorized_at=completed_event["timestamp"],
-                    offer_url=purchase["metadata"].get("url"),
-                    ledger_event_id=completed_event["event_id"],
-                    holder_name=(mandate.get("human") or {}).get("display_name"),
-                )
+        deliver_purchase_receipt(
+            PurchaseReceipt(
+                recipient_email=get_mandate_owner(mandate_id) or "",
+                mandate_id=mandate_id,
+                attempt_id=attempt_id,
+                description=purchase["description"],
+                merchant_name=purchase["merchant_name"],
+                merchant_id=purchase["merchant_id"],
+                amount_cents=purchase["amount_cents"],
+                currency=purchase["currency"],
+                authorized_at=completed_event["timestamp"],
+                offer_url=purchase["metadata"].get("url"),
+                ledger_event_id=completed_event["event_id"],
+                holder_name=(mandate.get("human") or {}).get("display_name"),
             )
-        except Exception as error:  # noqa: BLE001 — el recibo nunca deshace ni rompe una compra aprobada
-            receipt_result = {"status": "failed", "reason": type(error).__name__}
-        if receipt_result["status"] != "sent":
-            logger.info(
-                "receipt for %s not sent: %s (%s)",
-                attempt_id,
-                receipt_result["status"],
-                receipt_result.get("reason", ""),
-            )
+        )
     return {
         "mandate_id": mandate_id,
         "attempt_id": attempt_id,

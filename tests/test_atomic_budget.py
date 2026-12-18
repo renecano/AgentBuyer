@@ -5,11 +5,9 @@
 - monthly_budget_cents se aplica por mes calendario UTC y se reinicia al cambiar de
   mes (reloj inyectado, sin esperas).
 
-7.2 (P-11): el seed y la línea estricta eran los únicos que DECLARABAN un presupuesto
-mensual (la spec firmada v1 no lo incluye, D-17), y se retiraron. El mecanismo sigue
-en el almacén (reserve_purchase) y en el engine, y aquí se prueba a ese nivel, sobre
-un registro de mandato con monthly_budget_cents. Ningún mandato firmado puede
-declararlo hasta una spec v2: límite documentado en docs/PLAN.md.
+Aquí se prueba el mecanismo a nivel de almacén (reserve_purchase) y engine, sobre un
+registro de mandato con monthly_budget_cents. Desde el 8.3 (P-18) un mandato FIRMADO
+lo declara con la spec v2; ese camino de punta a punta está en tests/test_mandate_v2.py.
 """
 
 import secrets

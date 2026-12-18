@@ -171,6 +171,16 @@ def assert_mandate_record(record: dict) -> None:
     assert _is_int(live_state["amount_spent_cents"])
     assert live_state["revoked_at"] is None or _is_iso_timestamp(live_state["revoked_at"])
 
+    # 8.3: lo que pinta "THIS MONTH (UTC)" en Mission Control y la cuenta (App.tsx
+    # `MonthUsage`). Lo traen las lecturas (GET /mandates, /mandates/{id}); el alta no.
+    if "month_usage" in record:
+        usage = record["month_usage"]
+        assert set(usage) == {"month", "uses", "spent_cents"}
+        assert isinstance(usage["month"], str) and len(usage["month"]) == 7 and usage["month"][4] == "-"
+        assert _is_int(usage["uses"]) and _is_int(usage["spent_cents"])
+    budget = constraints.get("monthly_budget_cents")
+    assert budget is None or (_is_int(budget) and budget > 0)
+
 
 def assert_verification(verification: dict) -> None:
     """App.tsx `Verification` + `Check`."""
@@ -326,6 +336,7 @@ def test_create_mandate_from_mandate_creator_shape(client, key_registrar):
     # Se guarda LO FIRMADO: mismas claves que envió el wizard + el token del servidor.
     assert set(stored) == set(payload) | {"payment_token"}
     for key in (
+        "purpose",  # 8.3: el wizard firma v2 y lo declara
         "mandate_id",
         "human",
         "agent",
@@ -358,6 +369,8 @@ def test_create_mandate_from_mandate_creator_shape(client, key_registrar):
     follow_up = client.get(f"/mandates/{payload['mandate_id']}")
     assert follow_up.status_code == 200
     assert_mandate_record(follow_up.json())
+    assert payload["purpose"] == "agentbuyer:mandate:v2"
+    assert follow_up.json()["month_usage"]["spent_cents"] == 0
 
     # Un id repetido es un error no-ok con `detail` (React muestra "El sistema respondió 409").
     duplicate = client.post("/mandates", json=payload)

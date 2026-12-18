@@ -172,7 +172,7 @@ def test_react_flow_create_then_operate_with_the_same_token(
 
     record = client.get(f"/mandates/{MANDATE_ID}", headers=auth_headers)
     assert record.status_code == 200
-    assert set(record.json()) == {"mandate", "live_state"}
+    assert set(record.json()) == {"mandate", "live_state", "month_usage"}  # 8.3: + month_usage
 
     assert client.post(f"/mandates/{MANDATE_ID}/revoke", headers=auth_headers).status_code == 200
     assert client.get(f"/audit/{MANDATE_ID}", headers=auth_headers).status_code == 200

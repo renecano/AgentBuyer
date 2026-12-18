@@ -246,3 +246,114 @@ def test_a_receipt_failure_does_not_undo_the_purchase(client, monkeypatch, smtp)
     ).json()
     assert run["purchase_completed"] is True
     assert run["verification"]["verdict"] == "APPROVE"
+
+
+# ── 8.3: una escalación aprobada por la persona también envía recibo ─────────
+
+# Mismo mandato, pero el comercio permitido NO es el de la oferta: Saturday no compra
+# solo, escala (wizard: "it will ask you before buying — never silently").
+ESCALATING = {**MANDATE, "constraints": {**MANDATE["constraints"], "allowed_merchants": ["mch_vuelaya"]}}
+
+
+def escalate(client, monkeypatch) -> dict:
+    SignedMandatePoster(client, KeyRegistrar(client, monkeypatch)).create(ESCALATING)
+    run = client.post(
+        "/agent/run", json={"mandate_id": "mnd_receipt"}, headers=KeyRegistrar.bearer(TEST_USER_EMAIL)
+    ).json()
+    assert run["verification"]["verdict"] == "ESCALATE", run
+    assert run["purchase_completed"] is False
+    return run
+
+
+def review(client, run: dict, decision: str):
+    return client.post(
+        "/mandates/mnd_receipt/approve_escalation",
+        json={"purchase_attempt_id": run["attempt_id"], "decision": decision},
+        headers=KeyRegistrar.bearer(TEST_USER_EMAIL),
+    )
+
+
+def test_an_escalation_emails_nothing_until_the_person_approves_it(client, monkeypatch, smtp):
+    escalate(client, monkeypatch)
+    assert [item for server in smtp.instances for item in server.sent] == []
+
+
+def test_an_approved_escalation_emails_the_owner_with_the_real_data(client, monkeypatch, smtp):
+    run = escalate(client, monkeypatch)
+    response = review(client, run, "approve")
+    assert response.status_code == 200, response.text
+    assert response.json()["verdict"] == "APPROVE"
+
+    sent = [item for server in smtp.instances for item in server.sent]
+    assert len(sent) == 1
+    recipients, raw = sent[0]
+    assert recipients == [TEST_USER_EMAIL]  # el dueño verificado, no someone.else@example.com
+    message, text, html = parts(raw)
+    assert message["Subject"] == notifications.RECEIPT_SUBJECT
+    override = next(
+        e for e in get_trail_events(mandate_id="mnd_receipt") if e["type"] == "human_override_approved"
+    )
+    for real in (
+        "139.99",
+        "Despegar",
+        "mch_despegar",
+        run["attempt_id"],
+        override["event_id"],
+        "https://www.despegar.example/offer/1",
+    ):
+        assert real in text and real in html, real
+    # R12: lo aprobó la PERSONA, no el mandato solo; el recibo no dice otra cosa.
+    for body in (text, html):
+        assert "you approved this purchase when Saturday asked for your review" in body
+        assert "Saturday authorized this purchase" not in body
+    assert "<b>nonstop</b>" not in html and "&lt;b&gt;nonstop&lt;/b&gt;" in html
+
+
+def test_a_declined_escalation_emails_nothing(client, monkeypatch, smtp):
+    run = escalate(client, monkeypatch)
+    assert review(client, run, "decline").status_code == 200
+    assert [item for server in smtp.instances for item in server.sent] == []
+
+
+def test_a_receipt_failure_does_not_undo_the_human_approval(client, monkeypatch, smtp):
+    class Broken(FakeSMTP):
+        def login(self, user, password):
+            raise OSError("smtp down")
+
+    run = escalate(client, monkeypatch)
+    monkeypatch.setattr(notifications.smtplib, "SMTP_SSL", Broken)
+    response = review(client, run, "approve")
+    assert response.status_code == 200
+    assert response.json()["verdict"] == "APPROVE"
+    record = client.get("/mandates/mnd_receipt", headers=KeyRegistrar.bearer(TEST_USER_EMAIL)).json()
+    assert record["live_state"]["uses_count"] == 1
+    assert record["live_state"]["amount_spent_cents"] == 13999
+    # Y la decisión no se puede repetir: un segundo intento no manda otro recibo.
+    assert review(client, run, "approve").status_code == 409
+
+
+def test_an_escalation_recorded_without_purchase_data_sends_no_invented_receipt(client, monkeypatch, smtp):
+    """Una escalación registrada antes del 8.3 no guardó comercio ni moneda: se aprueba,
+    pero no se inventa un recibo."""
+    import api.verify as verify_api
+
+    monkeypatch.setattr(verify_api, "receipt_details", lambda purchase: None)
+    run = escalate(client, monkeypatch)
+    assert review(client, run, "approve").status_code == 200
+    assert [item for server in smtp.instances for item in server.sent] == []
+
+
+def test_the_agent_and_the_escalation_receipts_share_the_template():
+    """Mismos datos, dos orígenes: solo cambia quién aprobó."""
+    _, by_mandate, _ = render_purchase_receipt(RECEIPT)
+    _, by_person, _ = render_purchase_receipt(
+        PurchaseReceipt(**{**RECEIPT.__dict__, "approved_by_person": True})
+    )
+    assert "Saturday authorized this purchase" in by_mandate
+    assert "you approved this purchase when Saturday asked for your review" in by_person
+    for line in (
+        "Item:             Flight BUE-COR",
+        "Amount:           139.99 USD",
+        "Audit record:     evt_abc",
+    ):
+        assert line in by_mandate and line in by_person

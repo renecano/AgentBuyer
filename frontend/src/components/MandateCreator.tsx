@@ -203,6 +203,7 @@ const FIELD_LABELS: Record<string, string> = {
   "constraints.allowed_categories": "Category",
   "constraints.allowed_merchants": "Merchant",
   "constraints.currency": "Currency",
+  "constraints.monthly_budget": "Monthly budget",
   expires_at: "Valid until",
   mandate_id: "Your name",
 };
@@ -233,6 +234,8 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
   const [merchant, setMerchant] = useState("mch_vuelaya");
   const [maxUses, setMaxUses] = useState("3");
   const [priceBelow, setPriceBelow] = useState("150");
+  // 8.3 (P-18): presupuesto mensual firmado y OPCIONAL (vacío = sin presupuesto).
+  const [monthlyBudget, setMonthlyBudget] = useState("");
   const [validUntil, setValidUntil] = useState(endOfMonth());
   // Consentimiento firmado (D-16): sin él, cada compra espera la aprobación de la persona.
   const [offSessionConsent, setOffSessionConsent] = useState(true);
@@ -311,8 +314,8 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
     }
   }, [validUntil]);
   const summary = useMemo(
-    () => `Saturday will be able to buy ${selectedCategory.toLowerCase()} at ${selectedMerchant}, up to $${maxAmount || "—"} per purchase, at most ${maxUses || "—"} times, only if the price drops below $${priceBelow || "—"}${expiryText ? `, valid until ${expiryText}.` : "."} ${offSessionConsent ? "It can buy within these limits without asking you first." : "Every purchase will wait for your approval."}${session ? ` Authorized by ${session.email}.` : ""}`,
-    [maxAmount, maxUses, priceBelow, selectedCategory, selectedMerchant, expiryText, offSessionConsent, session],
+    () => `Saturday will be able to buy ${selectedCategory.toLowerCase()} at ${selectedMerchant}, up to $${maxAmount || "—"} per purchase, at most ${maxUses || "—"} times, only if the price drops below $${priceBelow || "—"}${monthlyBudget.trim() ? `, spending at most $${monthlyBudget.trim()} per calendar month (UTC)` : ", with no monthly budget"}${expiryText ? `, valid until ${expiryText}.` : "."} ${offSessionConsent ? "It can buy within these limits without asking you first." : "Every purchase will wait for your approval."}${session ? ` Authorized by ${session.email}.` : ""}`,
+    [maxAmount, maxUses, priceBelow, monthlyBudget, selectedCategory, selectedMerchant, expiryText, offSessionConsent, session],
   );
 
   // Si la sesión se cae (expiró o el backend devolvió 401), el wizard vuelve al
@@ -456,6 +459,14 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
       setCurrentStep(2);
       return false;
     }
+    // Presupuesto mensual (opcional): vacío = sin presupuesto; si se escribe, debe ser > 0.
+    // El formato exacto (2 decimales como máximo) lo valida la spec al firmar.
+    const budgetText = monthlyBudget.trim();
+    if (budgetText && !(Number(budgetText) > 0)) {
+      setError("The monthly budget must be a number greater than zero, or empty for no monthly budget.");
+      setCurrentStep(2);
+      return false;
+    }
 
     if (category === "travel.flights" && (!demoValues.origin.trim() || !demoValues.destination.trim() || !demoValues.date)) {
       setError("Fill in origin, destination, and departure date to search for flights.");
@@ -511,6 +522,8 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
         max_uses: uses,
         conditions: [{ type: "price_below", value: demoValues.price.trim() }],
         off_session_consent: offSessionConsent,
+        // Solo si la persona lo eligió: sin presupuesto, la clave no viaja ni se firma.
+        ...(budgetText ? { monthly_budget: budgetText } : {}),
       },
       validUntil,
     };
@@ -794,6 +807,7 @@ export default function MandateCreator({ onCreated, onDemoCreated, autoStartDemo
               <label>Until when is this permission valid?<CalendarDatePicker value={validUntil} onChange={setValidUntil} ariaLabel="Pick how long the permission is valid" /></label>
             </div>
             <label>Any price condition?<div className="price-condition"><span>Only if the price drops below USD $</span><input value={priceBelow} onChange={(event) => setPriceBelow(event.target.value)} inputMode="decimal" placeholder="150" required /></div></label>
+            <label>Monthly budget (optional)<div className="money-field"><span>USD $</span><input value={monthlyBudget} onChange={(event) => setMonthlyBudget(event.target.value)} inputMode="decimal" placeholder="No monthly budget" aria-label="Monthly budget in USD (optional)" /></div><small className="field-hint">The most Saturday can spend per calendar month (UTC). A purchase that would go over it waits for your approval. Leave it empty for no monthly budget.</small></label>
             <label className="consent-option">
               <input type="checkbox" checked={offSessionConsent} onChange={(event) => setOffSessionConsent(event.target.checked)} />
               <span>Saturday can buy within these limits without asking me first.<small className="field-hint">{offSessionConsent ? "Purchases that meet every limit go through on their own." : "Every purchase will wait for your approval, even within the limits."}</small></span>

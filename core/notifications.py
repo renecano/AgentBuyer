@@ -173,6 +173,9 @@ class PurchaseReceipt:
     offer_url: str | None = None
     ledger_event_id: str | None = None
     holder_name: str | None = None
+    # 8.3: la compra la aprobó la PERSONA al revisar una escalación (no el mandato solo).
+    # El recibo lo dice tal cual (R12): no fue Saturday quien la autorizó.
+    approved_by_person: bool = False
 
 
 def _http_url(url: str | None) -> str | None:
@@ -202,6 +205,7 @@ def render_purchase_receipt(receipt: PurchaseReceipt) -> tuple[str, str, str]:
         "mandate_id": receipt.mandate_id,
         "attempt_id": receipt.attempt_id,
         "ledger_event_id": receipt.ledger_event_id,
+        "approved_by_person": receipt.approved_by_person,
     }
     text = _templates.get_template("purchase_receipt.txt.j2").render(context)
     html = _templates.get_template("purchase_receipt.html.j2").render(context)
@@ -230,3 +234,22 @@ def send_purchase_receipt(receipt: PurchaseReceipt) -> dict:
     except Exception as error:  # noqa: BLE001 — timeout, rechazo, credenciales…; solo el tipo sale
         return {"status": "failed", "reason": type(error).__name__}
     return {"status": "sent"}
+
+
+def deliver_purchase_receipt(receipt: PurchaseReceipt) -> dict:
+    """send_purchase_receipt para quien acaba de registrar una compra: NUNCA lanza
+    (el recibo no deshace ni rompe una compra aprobada) y deja en el log, sin datos
+    personales, por qué no salió. Lo usan la compra del agente y la aprobación humana
+    de una escalación (8.3): las dos avisan al dueño igual."""
+    try:
+        result = send_purchase_receipt(receipt)
+    except Exception as error:  # noqa: BLE001 — el recibo nunca deshace ni rompe una compra aprobada
+        result = {"status": "failed", "reason": type(error).__name__}
+    if result["status"] != "sent":
+        logger.info(
+            "receipt for %s not sent: %s (%s)",
+            receipt.attempt_id,
+            result["status"],
+            result.get("reason", ""),
+        )
+    return result

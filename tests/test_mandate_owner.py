@@ -140,8 +140,10 @@ def test_public_mandate_record_shape_is_unchanged(client, signed_poster, auth_he
 
     # El mandato se lee con el token de SU dueño (leerlo exige propiedad).
     record = client.get("/mandates/mnd_owner_shape", headers=auth_headers).json()
-    assert set(record) == {"mandate", "live_state"}
+    # 8.3 (cambio deliberado, R4): + month_usage, el uso del mes UTC en curso.
+    assert set(record) == {"mandate", "live_state", "month_usage"}
     assert set(record["live_state"]) == {"status", "uses_count", "amount_spent_cents", "revoked_at"}
+    assert set(record["month_usage"]) == {"month", "uses", "spent_cents"}
     assert not any("owner" in key for key in _keys_deep(record))
 
     # El email del token no aparece en la respuesta del mandato firmado.

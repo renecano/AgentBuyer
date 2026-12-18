@@ -1,17 +1,26 @@
-"""Mensaje que firma el HUMANO al crear un mandato: especificación v1 (paso 3.2).
+"""Mensaje que firma el HUMANO al crear un mandato: especificaciones v1 (3.2) y v2 (8.3).
 
 Gemelo de frontend/src/lib/mandateMessage.ts: ambos producen los MISMOS bytes
 (canonicalización del 2.0, mandate/canonical.py). shared/mandate_signing_vectors.json
-fija mensaje y firma exactos; pytest y Vitest leen ese mismo archivo.
+(v1) y shared/mandate_signing_vectors_v2.json (v2) fijan mensaje y firma exactos;
+pytest y Vitest leen esos mismos archivos.
 
-Todavía NO está conectado: el backend no lo verifica (paso 3.3) ni el navegador lo
-firma (paso 3.4).
+Versiones (P-18)
+----------------
+    v1  "agentbuyer:mandate:v1": lo de abajo. Sigue verificando: los mandatos v1 ya
+        guardados no se migran.
+    v2  "agentbuyer:mandate:v2": lo mismo que v1 más un presupuesto MENSUAL firmado y
+        opcional, constraints.monthly_budget (monto, como max_amount_per_purchase) →
+        monthly_budget_cents (entero > 0, en la moneda del mandato; mes calendario UTC,
+        como lo aplica el engine). Sin presupuesto, la clave no aparece en el payload.
+    El purpose va DENTRO de los bytes firmados: una firma v1 nunca verifica como v2 ni
+    al revés. Quien no declara purpose habla v1.
 
 Lo que se firma (mandate_signing_payload)
 -----------------------------------------
-    purpose        "agentbuyer:mandate:v1". Separación de dominio: una firma de
-                   registro de llave (agentbuyer:register-key:v1) nunca vale como
-                   mandato, ni al revés; la versión permite cambiar el formato.
+    purpose        "agentbuyer:mandate:v1" o "agentbuyer:mandate:v2". Separación de
+                   dominio: una firma de registro de llave (agentbuyer:register-key:v1)
+                   nunca vale como mandato, ni al revés; ni una versión por otra.
     mandate_id     lo genera el cliente; identificador sin espacios.
     owner          email del token, trim + minúsculas.
     key_id         id de la llave registrada que firma (POST /keys).
@@ -28,6 +37,7 @@ Lo que se firma (mandate_signing_payload)
                                         "value_cents": entero > 0}.
         off_session_consent             booleano: el consentimiento a cobros sin la
                                         persona presente también es autorización.
+        monthly_budget_cents            SOLO v2 y opcional: entero > 0 (D-11).
     search_fields  lo que el agente puede buscar/comprar: objeto plano, claves
                    [a-z][a-z0-9_]*, valores texto (trim, no vacío) o enteros seguros.
     expires_at     ISO 8601 UTC con Z, precisión de segundos ("2026-12-01T00:00:00Z").
@@ -43,9 +53,10 @@ Lo que NO se firma, a propósito
                    ata al hash del mandato firmado (no al revés).
     human.*        nombre, documento, teléfono, email de contacto: PII que no
                    autoriza nada. Firmarla la metería en cada copia del mensaje.
-    monthly_budget, max_executions_per_month, conditions_expression y cualquier otra
-    clave de constraints: no existen en v1. Una clave desconocida es un ERROR (no se
-    ignora): nada que autorice puede viajar junto al mandato sin estar firmado.
+    max_executions_per_month, conditions_expression y cualquier otra clave de
+    constraints (y monthly_budget en v1): no existen. Una clave desconocida es un ERROR
+    en AMBAS versiones (D-17, no se ignora): nada que autorice puede viajar junto al
+    mandato sin estar firmado.
 
 Montos sin flotantes
 --------------------
@@ -74,7 +85,9 @@ from typing import Any
 
 from mandate.canonical import MAX_SAFE_INTEGER, canonicalize
 
-MANDATE_PURPOSE = "agentbuyer:mandate:v1"
+MANDATE_PURPOSE = "agentbuyer:mandate:v1"  # v1: el purpose implícito de quien no declara otro
+MANDATE_PURPOSE_V2 = "agentbuyer:mandate:v2"  # 8.3 (P-18): añade el presupuesto mensual firmado
+MANDATE_PURPOSES = (MANDATE_PURPOSE, MANDATE_PURPOSE_V2)
 SUPPORTED_CURRENCIES = ("USD",)
 
 # Espacios que recorta String.prototype.trim (WhiteSpace + LineTerminator de ECMAScript),
@@ -128,10 +141,12 @@ _CONSTRAINT_KEYS = frozenset(
     }
 )
 _REQUIRED_CONSTRAINT_KEYS = _CONSTRAINT_KEYS - {"conditions"}
+# v2 = v1 + el presupuesto mensual (opcional).
+_CONSTRAINT_KEYS_V2 = _CONSTRAINT_KEYS | {"monthly_budget"}
 
 
 class MandateMessageError(ValueError):
-    """El dato no cumple la especificación del mandato firmado v1."""
+    """El dato no cumple la especificación del mandato firmado (v1 o v2)."""
 
     def __init__(self, field: str, message: str):
         super().__init__(f"{field}: {message}")
@@ -250,7 +265,17 @@ def _label_list(value: Any, field: str) -> list[str]:
     return sorted(labels, key=_utf16_key)
 
 
-def _conditions(value: Any) -> list[dict[str, Any]]:
+def _version(purpose: str) -> str:
+    return purpose.rsplit(":", 1)[-1]  # "v1" / "v2", para los mensajes de error
+
+
+def _purpose(value: Any) -> str:
+    if value not in MANDATE_PURPOSES:
+        raise MandateMessageError("purpose", f"must be one of: {', '.join(MANDATE_PURPOSES)}.")
+    return str(value)
+
+
+def _conditions(value: Any, version: str) -> list[dict[str, Any]]:
     if value is None:
         return []
     if not isinstance(value, list):
@@ -263,7 +288,8 @@ def _conditions(value: Any) -> list[dict[str, Any]]:
             or set(condition) != {"type", "value"}
         ):
             raise MandateMessageError(
-                "constraints.conditions", 'v1 only supports {"type": "price_below", "value": amount}.'
+                "constraints.conditions",
+                f'{version} only supports {{"type": "price_below", "value": amount}}.',
             )
         if condition["type"] in by_type:
             raise MandateMessageError("constraints.conditions", "each condition type may appear only once.")
@@ -274,10 +300,12 @@ def _conditions(value: Any) -> list[dict[str, Any]]:
     return [by_type[kind] for kind in sorted(by_type, key=_utf16_key)]
 
 
-def _constraints(value: Any) -> dict[str, Any]:
+def _constraints(value: Any, purpose: str) -> dict[str, Any]:
+    version = _version(purpose)
     if not isinstance(value, dict):
         raise MandateMessageError("constraints", "must be an object.")
-    unknown = sorted(set(value) - _CONSTRAINT_KEYS)
+    allowed = _CONSTRAINT_KEYS_V2 if purpose == MANDATE_PURPOSE_V2 else _CONSTRAINT_KEYS
+    unknown = sorted(set(value) - allowed)
     if unknown:
         raise MandateMessageError(
             "constraints", f"unknown field(s) not covered by the signature: {', '.join(unknown)}."
@@ -292,12 +320,12 @@ def _constraints(value: Any) -> dict[str, Any]:
     currency = _trim(currency).upper()
     if currency not in SUPPORTED_CURRENCIES:
         raise MandateMessageError(
-            "constraints.currency", f"v1 supports only {', '.join(SUPPORTED_CURRENCIES)}."
+            "constraints.currency", f"{version} supports only {', '.join(SUPPORTED_CURRENCIES)}."
         )
     if not isinstance(value["off_session_consent"], bool):
         raise MandateMessageError("constraints.off_session_consent", "must be true or false.")
 
-    return {
+    normalized = {
         "currency": currency,
         "max_amount_per_purchase_cents": _positive_cents(
             value["max_amount_per_purchase"], "constraints.max_amount_per_purchase"
@@ -305,9 +333,16 @@ def _constraints(value: Any) -> dict[str, Any]:
         "allowed_categories": _label_list(value["allowed_categories"], "constraints.allowed_categories"),
         "allowed_merchants": _label_list(value["allowed_merchants"], "constraints.allowed_merchants"),
         "max_uses": _safe_int(value["max_uses"], "constraints.max_uses", 1),
-        "conditions": _conditions(value.get("conditions")),
+        "conditions": _conditions(value.get("conditions"), version),
         "off_session_consent": value["off_session_consent"],
     }
+    # v2: presupuesto del mes calendario UTC, opcional. Declararlo vacío (null) no es
+    # "sin presupuesto": es un dato fuera de la spec (para no tenerlo, se omite).
+    if "monthly_budget" in value:
+        normalized["monthly_budget_cents"] = _positive_cents(
+            value["monthly_budget"], "constraints.monthly_budget"
+        )
+    return normalized
 
 
 def _search_fields(value: Any) -> dict[str, Any]:
@@ -367,20 +402,23 @@ def mandate_signing_payload(
     expires_at: Any,
     created_at: Any,
     nonce: Any,
+    purpose: Any = MANDATE_PURPOSE,
 ) -> dict[str, Any]:
-    """Los campos EXACTOS que firma el humano, ya normalizados (antes de canonicalizar)."""
+    """Los campos EXACTOS que firma el humano, ya normalizados (antes de canonicalizar).
+    `purpose` elige la versión de la spec (v1 si no se declara)."""
+    version_purpose = _purpose(purpose)
     created = _timestamp(created_at, "created_at")
     expires = _timestamp(expires_at, "expires_at")
     if expires <= created:  # mismo formato fijo: el orden de texto es el orden temporal
         raise MandateMessageError("expires_at", "must be after created_at.")
     return {
-        "purpose": MANDATE_PURPOSE,
+        "purpose": version_purpose,
         "mandate_id": _identifier(mandate_id, "mandate_id"),
         "owner": _owner(owner_email),
         "key_id": _identifier(key_id, "key_id"),
         "public_key": _hex(public_key, _PUBLIC_KEY, "public_key", "an Ed25519 public key (64 hex)"),
         "agent_id": _identifier(agent_id, "agent_id"),
-        "constraints": _constraints(constraints),
+        "constraints": _constraints(constraints, version_purpose),
         "search_fields": _search_fields(search_fields),
         "expires_at": expires,
         "created_at": created,

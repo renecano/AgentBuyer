@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTokenGetter } from "./api";
 import { canonicalBytes } from "./canonical";
 import { getOrCreateLocalKey, markLocalKeyRegistered, type LocalKeyRecord } from "./keystore";
-import { mandateSigningMessage } from "./mandateMessage";
+import { MANDATE_PURPOSE, MANDATE_PURPOSE_V2, mandateSigningMessage } from "./mandateMessage";
 import {
   DeviceKeyNotReadyError,
   MandateFieldError,
@@ -55,7 +55,7 @@ async function verifies(publicKeyHex: string, message: Uint8Array<ArrayBuffer>, 
 /** Reconstruye, desde el CUERPO enviado, el mensaje que el servidor verificará (3.3). */
 function serverMessage(body: SignedMandateBody, publicKeyHex: string) {
   return mandateSigningMessage({
-    mandate_id: body.mandate_id, owner_email: OWNER, key_id: body.key_id, public_key: publicKeyHex,
+    purpose: body.purpose, mandate_id: body.mandate_id, owner_email: OWNER, key_id: body.key_id, public_key: publicKeyHex,
     agent_id: body.agent.id, constraints: body.constraints, search_fields: body.search_fields,
     expires_at: body.expires_at, created_at: body.created_at, nonce: body.nonce,
   });
@@ -90,9 +90,37 @@ describe("el payload firmado", () => {
   it("solo lleva los campos del formato firmado (nada fuera de la spec)", async () => {
     const { body } = await signMandateDraft(draft(), OWNER, key, NOW, NONCE, "UTC");
     expect(Object.keys(body).sort()).toEqual([
-      "agent", "constraints", "created_at", "expires_at", "human", "key_id", "mandate_id", "nonce", "search_fields", "signature",
+      "agent", "constraints", "created_at", "expires_at", "human", "key_id", "mandate_id", "nonce", "purpose", "search_fields", "signature",
     ]);
     expect(body).toMatchObject({ created_at: "2026-11-16T15:30:00Z", nonce: NONCE, key_id: key.keyId });
+  });
+
+  it("el wizard firma la spec v2 (8.3) y el cuerpo declara esa versión", async () => {
+    const { body, payload } = await signMandateDraft(draft(), OWNER, key, NOW, NONCE, "UTC");
+    expect(body.purpose).toBe(MANDATE_PURPOSE_V2);
+    expect(payload.purpose).toBe(MANDATE_PURPOSE_V2);
+    // Esa firma NO verifica si el servidor reconstruyera el mensaje como v1.
+    const asV1 = serverMessage({ ...body, purpose: MANDATE_PURPOSE }, key.publicKeyHex);
+    expect(await verifies(key.publicKeyHex, asV1, body.signature)).toBe(false);
+  });
+
+  it("el presupuesto mensual viaja como el texto tecleado y se firma en centavos", async () => {
+    const { body, payload } = await signMandateDraft(draft({ monthly_budget: "500.50" }), OWNER, key, NOW, NONCE, "UTC");
+    expect(body.constraints.monthly_budget).toBe("500.50");
+    expect(payload.constraints.monthly_budget_cents).toBe(50050);
+    expect(await verifies(key.publicKeyHex, serverMessage(body, key.publicKeyHex), body.signature)).toBe(true);
+  });
+
+  it("sin presupuesto, la clave no viaja ni se firma", async () => {
+    const { body, payload } = await signMandateDraft(draft(), OWNER, key, NOW, NONCE, "UTC");
+    expect("monthly_budget" in body.constraints).toBe(false);
+    expect("monthly_budget_cents" in payload.constraints).toBe(false);
+  });
+
+  it("un presupuesto de cero es un error del formulario ANTES de firmar", async () => {
+    const failure = await signMandateDraft(draft({ monthly_budget: "0" }), OWNER, key, NOW, NONCE, "UTC").catch((caught: unknown) => caught);
+    expect(failure).toBeInstanceOf(MandateFieldError);
+    expect((failure as MandateFieldError).field).toBe("constraints.monthly_budget");
   });
 
   it("los montos viajan como el texto que tecleó la persona (sin float)", async () => {

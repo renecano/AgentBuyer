@@ -182,6 +182,8 @@ def utc_stamp(moment: datetime) -> str:
 # Lo que envía MandateCreator.tsx desde el 3.4 (submitMandate → lib/signedMandate):
 # los montos son el TEXTO que tecleó la persona; la spec los pasa a centavos.
 REACT_MANDATE_INPUTS = {
+    # 8.3 (P-18): el wizard firma la spec v2 (lib/signedMandate.ts) y lo declara.
+    "purpose": "agentbuyer:mandate:v2",
     "agent_id": "agt_saturday",
     "constraints": {
         "max_amount_per_purchase": "150",
@@ -286,6 +288,8 @@ class MandateSigner:
             **{**inputs, "owner_email": self.email, "public_key": self.public_key}
         )
         return {
+            # Como el navegador: el cuerpo declara la versión que firmó (sin ella, v1).
+            **({"purpose": inputs["purpose"]} if "purpose" in inputs else {}),
             "mandate_id": inputs["mandate_id"],
             "human": dict(self.human),
             "agent": {"id": inputs["agent_id"], "display_name": "Saturday"},

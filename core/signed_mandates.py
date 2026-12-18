@@ -40,6 +40,7 @@ from typing import Any
 from core.money import MoneyError, cents_to_text
 from core.owner_keys import find_key, normalize_owner_email
 from mandate.mandate_message import (
+    MANDATE_PURPOSE,
     MandateMessageError,
     mandate_signing_message,
 )
@@ -67,6 +68,8 @@ SIGNED_BODY_KEYS = frozenset(
         "key_id",
         "signature",
         "public_key",
+        # 8.3 (P-18): la versión de la spec que se firmó; sin ella, v1.
+        "purpose",
     }
 )
 _AGENT_KEYS = frozenset({"id", "display_name"})
@@ -156,9 +159,11 @@ def _stored_constraints_as_inputs(constraints: Any) -> Any:
         converted = {
             key: value
             for key, value in constraints.items()
-            if key not in ("max_amount_per_purchase_cents", "conditions")
+            if key not in ("max_amount_per_purchase_cents", "conditions", "monthly_budget_cents")
         }
         converted["max_amount_per_purchase"] = cents_to_text(constraints["max_amount_per_purchase_cents"])
+        if "monthly_budget_cents" in constraints:  # v2 (8.3)
+            converted["monthly_budget"] = cents_to_text(constraints["monthly_budget_cents"])
         converted["conditions"] = [
             {"type": condition["type"], "value": cents_to_text(condition["value_cents"])}
             for condition in constraints.get("conditions", [])
@@ -172,6 +177,8 @@ def signing_inputs(mandate: dict, owner: str | None, public_key: str | None) -> 
     """Entradas de mandate_signing_message a partir de un mandato GUARDADO."""
     agent = mandate.get("agent")
     return {
+        # Un mandato guardado antes del 8.3 no lleva purpose: es v1 (P-18, sin migrar).
+        "purpose": mandate.get("purpose", MANDATE_PURPOSE),
         "mandate_id": mandate.get("mandate_id"),
         "owner_email": owner,
         "key_id": mandate.get("key_id"),
@@ -222,6 +229,7 @@ def build_signed_mandate(body: Any, owner_email: str) -> tuple[dict, dict, str]:
 
     try:
         message = mandate_signing_message(
+            purpose=body.get("purpose", MANDATE_PURPOSE),
             mandate_id=body.get("mandate_id"),
             owner_email=owner,
             key_id=body["key_id"],
@@ -253,6 +261,7 @@ def build_signed_mandate(body: Any, owner_email: str) -> tuple[dict, dict, str]:
     digest = message_hash(message)
     mandate_id = payload["mandate_id"]
     mandate = {
+        "purpose": payload["purpose"],  # qué versión de la spec reconstruye lo firmado
         "mandate_id": mandate_id,
         "human": human,  # contacto (PII): no autoriza nada y no se firma
         "agent": {

@@ -108,6 +108,23 @@ def claim_attempt_nonce(nonce: str, mandate_id: str | None, created_at: datetime
         return True
 
 
+def receipt_details(purchase: dict) -> dict:
+    """Lo que el recibo necesita de un intento escalado, como texto (o None). Son datos
+    de la oferta, no confiables: la plantilla del recibo los escapa."""
+
+    def text(value: Any) -> str | None:
+        return value.strip() or None if isinstance(value, str) else None
+
+    metadata = purchase.get("metadata")
+    return {
+        "merchant_id": text(purchase.get("merchant_id")),
+        "merchant_name": text(purchase.get("merchant_name")),
+        "currency": text(purchase.get("currency")),
+        "description": text(purchase.get("description")),
+        "offer_url": text(metadata.get("url")) if isinstance(metadata, dict) else None,
+    }
+
+
 def _finish(
     mandate_id: str,
     attempt_id: str,
@@ -116,6 +133,7 @@ def _finish(
     human_readable: str,
     amount_cents: int | None = None,
     scenario: str | None = None,
+    purchase: Any = None,
 ) -> dict:
     """Registra toda decisión antes de devolverla al comercio.
 
@@ -132,6 +150,13 @@ def _finish(
             # Datos para la revisión humana de escalaciones (api/escalations.py):
             "amount_cents": amount_cents,
             "failed_rules": [c["rule"] for c in checks if not c.get("pass")],
+            # 8.3: si la persona aprueba la escalación, el recibo sale con ESTOS datos
+            # (los del intento que se verificó), no con lo que mande el cliente después.
+            **(
+                {"purchase": receipt_details(purchase)}
+                if verdict == "ESCALATE" and not scenario and isinstance(purchase, dict)
+                else {}
+            ),
             **({"scenario": scenario} if scenario else {}),
         }
     )
@@ -509,10 +534,24 @@ def verify_attempt(attempt_purchase: dict[str, Any], *, scenario: str | None = N
                     else "Purchase rejected: the mandate no longer allows this purchase."
                 )
                 return finish(
-                    mandate_id, attempt_id, verdict, checks, human_readable, amount_cents=amount_cents
+                    mandate_id,
+                    attempt_id,
+                    verdict,
+                    checks,
+                    human_readable,
+                    amount_cents=amount_cents,
+                    purchase=engine_attempt,
                 )
     else:
         human_readable = "The purchase requires human approval."
 
     # 4 y 6. El veredicto final es el del engine y combina todos los checks.
-    return finish(mandate_id, attempt_id, verdict, checks, human_readable, amount_cents=amount_cents)
+    return finish(
+        mandate_id,
+        attempt_id,
+        verdict,
+        checks,
+        human_readable,
+        amount_cents=amount_cents,
+        purchase=engine_attempt,
+    )
