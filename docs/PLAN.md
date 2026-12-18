@@ -48,8 +48,8 @@ René pidió que Claude Code ejecute el plan completo por su cuenta: hacer los c
 
 | | |
 |---|---|
-| Rama activa | `fase-7-higiene` (desde `main` en `14ed22b`) |
-| `main` | `14ed22b` — merge de la Fase 6 (PR #4), CI verde |
+| Rama activa | ninguna; la Fase 8 sale de `main` como `fase-8-infra` |
+| `main` | `d3aa6dc` — merge de la Fase 7 (PR #5), CI verde |
 | Tests | 939 pytest + 243 Vitest |
 
 **Hecho:**
@@ -59,6 +59,7 @@ René pidió que Claude Code ejecute el plan completo por su cuenta: hacer los c
 - **Fase 4:** 4.1 — `/agent/run`, `GET /audit`, `/disputes/file`, `GET /disputes` exigen sesión y propiedad (P-04); cuota por usuario en `/agent/run`; `/audit/reset` solo como utilidad de desarrollo (P-05). 4.2 — `/verify` solo para servicios (P-03) con anti-replay, firma del agente y moneda; la demo usa escenarios de `/agent/run` que nunca compran.
 - **Fase 5 — Motor de decisión** (merge `0f85984`, resumen en `docs/pr/fase-5.md`): dinero en centavos enteros con moneda; reglas del engine sin huecos (REJECT ante defectos duros, igualdad exacta, gramática fail-closed); verificar y consumir es atómico; presupuesto mensual; un solo cliente LLM con modelo verificado, presupuesto por request y fail-closed; comercio por dominio de la oferta.
 - **Fase 6 — Persistencia** (merge `14ed22b`, resumen en `docs/pr/fase-6.md`): SQLite + Alembic; invariantes en la base; ledger append-only en la base con cabeza y verificación al arrancar; anti-replay durable con intentos fechados; decisiones humanas atómicas.
+- **Fase 7 — Higiene** (merge `d3aa6dc`, resumen en `docs/pr/fase-7.md`): fuera webhooks, inbox, seed, `system_seal`, la línea estricta y `/mandates/{id}/reset`; recibo real con plantilla segura; demo de punta a punta real; logging con request id y sin PII; API y UI en inglés.
 
 **Lo que sigue abierto, comprobado en el repo:**
 
@@ -147,6 +148,7 @@ René adoptó las recomendaciones al pedir que el plan se ejecute completo. Pued
 | P-15 | Un solo cliente LLM configurable; modelo verificado al implementar; fail-closed |
 | P-16 | Cuota configurable por usuario (por defecto 20 corridas/día) y tope global diario configurable; al agotarse, error claro. El límite de gasto en la cuenta de OpenAI lo configura René |
 | P-17 | **Resuelta por René (16 nov 2026): retirar `POST /mandates/{id}/reset`.** Reiniciar un mandato agotado autorizaría más compras sin firma; para seguir comprando se crea y firma un mandato nuevo. El acto 1 de la demo crea y firma un mandato nuevo en lugar de resetear. Se aplica en el 7.2 |
+| P-18 | **Resuelta por René (18 dic 2026): spec firmada v2 (`"agentbuyer:mandate:v2"`) que añade `monthly_budget_cents`; v1 sigue verificando.** Se aplica en el 8.3 |
 
 **P-01 — ¿Qué pasa con un mandato si se revoca la llave que lo firmó?** *(antes de 3.5)*
 - (a) **Recomendado:** el mandato deja de verificar (`/verify` → REJECT con check `signing_key_active`), sin mutar su estado. El humano re-firma con su llave nueva. Coherente con el kill switch: revocar una llave comprometida corta todo lo firmado con ella.
@@ -223,6 +225,7 @@ René adoptó las recomendaciones al pedir que el plan se ejecute completo. Pued
 | 7 | 7.3 | Logging, idioma, rutas y limpieza final de código | Ambos | P-12 |
 | 8 | 8.1 | Dependencias y CI modernos (Vite, Node, matriz Python) | Infra | — |
 | 8 | 8.2 | Calidad estática y seguridad de la cadena de suministro | Infra | — |
+| 8 | 8.3 | Mandato firmado v2: presupuesto mensual firmado + recibo de escalación | Ambos | P-18 |
 | 9 | 9.1 | Despliegue en vivo | Infra | P-13, P-16 |
 | 10 | 10.1 | Evidencia medida (`docs/RESULTS.md`) | Ambos | — |
 | 11 | 11.1 | E2E con Playwright (local y humo en vivo) | Frontend | — |
@@ -756,6 +759,32 @@ Lee docs/PLAN.md y aplica todas las reglas. Rama fase-8-infra.
 Commit: "ci: lint, tipos, cobertura y auditoria de dependencias".
 ```
 
+### 8.3 — Mandato firmado v2: presupuesto mensual firmado + recibo de escalación `⛔ requiere P-18`
+
+**Verificación (navegador):** crear un mandato v2 con presupuesto, comprar hasta agotarlo, ver el rechazo y el gasto del mes en Mission Control.
+
+```
+Lee docs/PLAN.md y aplica todas las reglas. Rama fase-8-infra.
+DECISIÓN P-18: spec firmada v2 ("agentbuyer:mandate:v2") con monthly_budget_cents; v1 sigue
+verificando.
+- mandate_signing_message v2 en Python y TS con monthly_budget_cents opcional (entero >0, en
+  la moneda del mandato; mes calendario UTC, como ya aplica el engine). purpose
+  "agentbuyer:mandate:v2". Vectores nuevos en shared/mandate_signing_vectors_v2.json con la
+  llave del RFC 8032, leídos por pytest y Vitest. D-17 sigue: cualquier clave desconocida se
+  rechaza en ambas versiones.
+- El backend acepta v1 y v2 (el purpose dice cuál); los mandatos v1 ya guardados siguen
+  verificando sin migrarse. Una firma v1 nunca verifica como v2 ni al revés.
+- El wizard firma en v2 y ofrece el presupuesto mensual (opcional); la confirmación y
+  Mission Control lo muestran con lo gastado en el mes.
+- Una escalación aprobada por la persona envía recibo al dueño, igual que una compra
+  aprobada sola.
+TESTS: v1 y v2 verifican cada uno lo suyo; v2 con presupuesto agotado → la siguiente compra
+se rechaza; el mismo mes y el cambio de mes con reloj inyectado; recibo tras aprobar una
+escalación. Mutación: aceptar v2 sin presupuesto firmado, confundir v1 con v2, no enviar el
+recibo.
+Commit: "feat: mandato firmado v2 con presupuesto mensual; recibo de escalacion".
+```
+
 Cierre: PR → `main` con CI verde.
 
 ---
@@ -923,4 +952,5 @@ René: tag `v1.0.0` con notas de release, descripción y topics del repo en GitH
 | 2026-11-16 | 7.1 Webhooks, inbox y recibo | `c175c02` | 990 / 240 | P-06/P-07. Fuera: GET /inbox/messages (IMAP del Gmail), POST /notifications/send-ticket, POST /purchases/{id}/approve-exception y los webhooks de Stripe y del proveedor, más require_admin, que quedó sin uso, y los tipos de evento hitl_approved y settlement_completed. Hallazgo: los dos webhooks NO tenían autenticación (cualquiera escribía settlement_completed en el ledger, y el de viajes enviaba correos a la dirección que recibiera). Recibo: plantilla en archivo (templates/emails, Jinja2 3.1.6 con autoescape y StrictUndefined) con los datos reales (oferta, monto exacto, comercio por dominio, mandato, intento, evento del ledger) y sin nada inventado (antes: PNR, vuelo "a 3 días", mch_vuelaya/FLT-COR-130 fijos, "TOTAL PAID", "Fiscal receipt"); dice con honestidad que AgentBuyer aún no mueve dinero. Hallazgo: el HTML viejo metía la descripción de la oferta (texto del LLM) sin escapar; y el recibo iba a `human.email`, que manda el cliente sin firmar: ahora va al dueño verificado. SMTP configurable con timeout (SMTP_HOST/PORT/TIMEOUT_SECONDS) también para el OTP; un fallo de envío no rompe la compra. Tests de roles admin re-apuntados a lo que el rol concede hoy (ver todo en GET /audit). 8 mutaciones detectadas. Navegador: rutas retiradas → 404 en el servidor real; recibo renderizado en Chromium (el <script> de la oferta se ve como texto); flujo completo y demo de 5 actos OK |
 | 2026-11-16 | 7.2 Sin seed; demo real; legado fuera | `1471d6a` | 959 / 240 | P-08, P-11, P-17. Fuera la línea estricta completa (core/verify.py, engine/state.py, core/dispute.py, core/merchant.py con su catálogo inventado, mandate/issue.py, mandate/adversarial_tests.py, aegis_core.py, mandate/intelligent_issuer.py, PurchasingAgent, /purchases/execute, /merchant/catalog, /merchant/flights, los modelos de shared/schemas que solo ella usaba y el token HMAC de consola), el seed (shared/seed_mandates.json, seal_seed_mandate, kind system_seal y su rama en /verify) y POST /mandates/{id}/reset. Migración 0003: firmante solo humano y con llave en la base; un mandato sellado de una base vieja queda revocado y sin firmante (no "activo" sin poder comprar). React: START DEMO en Mission Control vuelve al wizard y el acto 1 firma un mandato NUEVO; "RESET VIEW" pasa a "CLEAR VIEW" (solo la vista). Hallazgos: GET /mandates devolvía TODOS los mandatos del sistema a cualquier usuario autenticado, con payment_token ajenos (ahora: los propios; admin todos); el resolvedor de disputas de la línea de React daba "compra verificada y aprobada" a cargo del titular para un intento RECHAZADO (ahora exige una aprobación registrada). Antes de borrar la línea estricta se portaron sus garantías sin equivalente (tests/test_react_line_guarantees.py); los tests de presupuesto mensual pasan al nivel del almacén (límite documentado). scripts/demo_flow.py + scripts/bootstrap_demo.py (solo AUTH_DEV_MODE=true) + run_demo.py reescrito: recorrido real que sale en verde o rojo según lo que responde la API. Suite verde sin ningún mandato precargado. 7 mutaciones detectadas; 2 sobrevivieron al principio y revelaron tests débiles (el CHECK del firmante lo tapaba el NOT NULL de key_id; el rojo de run_demo fallaba en un paso anterior). Navegador: CLEAR VIEW no toca contadores; START DEMO firma un mandato nuevo y los actos 2-5 dan APPROVE, APPROVE, REJECT, REJECT; ninguna llamada a /reset ni a /verify; flujo completo y demo desde la portada OK |
 | 2026-11-16 | 7.3 Logging, idioma y limpieza | `0fdb85b` | 939 / 243 | P-12. Logging: core/logging_config.py (logger por módulo, LOG_LEVEL, request id por petición en cada línea y en la cabecera X-Request-ID; un id entrante inseguro se reemplaza); fuera los print. Hallazgo: el envío del OTP escribía el EMAIL completo en el log; ahora va enmascarado, y un test recorre login, step-up, registro de llave, mandato y /verify con el log en DEBUG sin encontrar email, código, token ni firma. Idioma: ~210 textos del backend (checks, veredictos, historial, disputas, errores, logs, scripts de demo) pasan al inglés; presentation.ts deja de traducir con 120 regex; un guardián recorre los flujos y falla ante español en la respuesta; el navegador encontró 2 avisos en español que el escaneo estático no vio, más el título de Mission Control y lang="es" del index.html. Rutas: GET /audit/verify → GET /ledger/verify con sesión (chocaba con /audit/{mandate_id} y era anónimo). GET /mandates omite y registra un registro ilegible en vez de tumbar la lista. Limpieza: fuera engine/llm_judge.py (código muerto) y sign_payload/verify_signature del producto (solo los usaban tests, que pasan a tests/legacy_signing.py); pyflakes limpio en todo el repo; except silencioso → warning. React: MandateStatus incluye paused (un mandato pausado o vencido se mostraba LOADING); los listeners de teclado usan siempre el handler más reciente (había riesgo de estado viejo); frontend/.vite estaba versionado y sale (+ .gitignore). 8 mutaciones detectadas. Navegador: UI completa sin español, 18/18 respuestas con X-Request-ID, /ledger/verify anónimo → 401, flujo completo y demo de 5 actos OK |
-| 2026-12-17 | Cierre de la Fase 7 | (este commit) | 939 / 243 | docs/pr/fase-7.md; PR #5 → main con CI replicado en limpio (Python 3.13 + npm ci) |
+| 2026-12-17 | Cierre de la Fase 7 | `59b4fce` (merge `d3aa6dc`) | 939 / 243 | docs/pr/fase-7.md; PR #5 → main con CI replicado en limpio (Python 3.13 + npm ci) |
+| 2026-12-18 | Resumen R10 de la Fase 7; P-18 y paso 8.3 en el plan | (este commit) | 939 / 243 | R10 de la Fase 7. (1) 7.1: fuera webhooks, approve-exception, inbox IMAP, send-ticket y require_admin; recibo con plantilla Jinja2 (autoescape) y datos reales, enviado al dueño verificado; SMTP con timeout. 7.2: fuera la línea estricta, el seed, system_seal y /mandates/{id}/reset; migración 0003 (solo firmantes humanos); run_demo.py, scripts/bootstrap_demo.py y scripts/demo_flow.py; START DEMO firma un mandato nuevo y CLEAR VIEW solo limpia la vista. 7.3: logging con request id, API y UI en inglés, GET /audit/verify → GET /ledger/verify con sesión, código muerto fuera. (2) 980 / 240 → 939 / 243: la baja son los tests de la línea estricta borrada; sus garantías sin equivalente se portaron a tests/test_react_line_guarantees.py. Mutación 8 + 7 + 8, todas detectadas al final. (3) Recibo sin PNR ni calendario (no hay reserva real); /ledger/verify con sesión; tests del presupuesto mensual al nivel del almacén; scripts de demo en inglés. (4) No verificado: entrega por SMTP real (solo SMTP simulado y plantilla en Chromium); ESLint (8.2). (5) Pendientes: presupuesto mensual sin declarante (→ P-18, 8.3); una escalación aprobada por la persona no envía recibo (→ 8.3); el historial previo al 7.3 sigue en español (ledger append-only). (6) Navegador: rutas retiradas → 404; START DEMO firma uno nuevo y los actos 2-5 dan APPROVE, APPROVE, REJECT, REJECT; UI sin español; 18/18 con X-Request-ID; sin errores de consola. Hallazgos de seguridad corregidos: webhooks sin autenticación, HTML del recibo sin escapar, GET /mandates con mandatos ajenos, disputas que culpaban al titular de intentos rechazados, email completo en el log del OTP |
