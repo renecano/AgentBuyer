@@ -19,5 +19,5 @@ librt==0.17.0              # de mypy
 mypy_extensions==1.2.0     # de mypy
 packaging==26.3
 pathspec==1.1.1            # de mypy
-pluggy==1.6.0
+pluggy==1.7.0
 Pygments==2.21.0
