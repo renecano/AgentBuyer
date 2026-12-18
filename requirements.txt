@@ -36,7 +36,7 @@ idna==3.20
 jiter==0.17.0
 Mako==1.4.3                # de alembic
 MarkupSafe==3.0.3          # de Mako
-pycparser==3.0
+pycparser==3.12
 pydantic_core==2.41.5
 PyYAML==6.0.3
 sniffio==1.3.1
