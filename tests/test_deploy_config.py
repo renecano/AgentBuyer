@@ -77,3 +77,30 @@ def test_ci_builds_the_image_and_runs_the_production_smoke():
     assert "scripts.staging_smoke" in steps and "verify_ledger" in steps
     assert "AUTH_DEV_MODE" not in "".join(str(step.get("env", "")) for step in job["steps"])
     assert steps.count("expect_refusal -e") >= 4
+
+
+def test_every_action_in_every_workflow_is_pinned_by_commit_sha():
+    """Cadena de suministro: una etiqueta (v7) se puede mover; un SHA de commit no."""
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for job_name, job in yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"].items():
+            for step in job.get("steps", []):
+                if "uses" in step:
+                    assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", step["uses"]), (
+                        f"{workflow.name}:{job_name} uses {step['uses']} (pin it to a commit SHA)"
+                    )
+
+
+def test_ci_runs_the_browser_e2e_and_the_browser_smoke_against_staging():
+    """Fase 11: el E2E corre en su propio job; el humo de navegador (el que irá en vivo en la
+    9B) corre contra el staging en modo producción, con el flujo completo por correo."""
+    e2e = WORKFLOW["jobs"]["e2e"]
+    e2e_runs = "\n".join(str(step.get("run", "")) for step in e2e["steps"])
+    assert "npx playwright install --with-deps chromium" in e2e_runs and "npm run e2e" in e2e_runs
+    assert "needs" not in e2e  # no espera ni bloquea a los jobs rápidos
+
+    staging = WORKFLOW["jobs"]["docker-staging"]["steps"]
+    smoke = next(step for step in staging if "npm run e2e:smoke" in str(step.get("run", "")))
+    assert smoke["env"]["E2E_SMOKE_MAILPIT_URL"] and smoke["env"]["E2E_SMOKE_EXPECT_SOURCE"] == "demo"
+    names = [step.get("name", "") for step in staging]
+    # Antes del reinicio y de las pruebas de arranque fail-closed (que no dejan la pila arriba).
+    assert names.index(smoke["name"]) < names.index("Data and ledger survive a restart")

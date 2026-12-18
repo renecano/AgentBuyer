@@ -110,6 +110,7 @@ Antes de abrir el acceso:
 - [ ] `AGENT_RUN_GLOBAL_DAILY_CAP` ajustado al presupuesto (P-16; default 200).
 - [ ] El log de arranque muestra la pública esperada del agente y ningún `CRITICAL`.
 - [ ] `python -m scripts.staging_smoke --api https://api.tu-dominio …` en verde (en vivo el código llega a un buzón real de prueba: ver 9B).
+- [ ] Humo de navegador de solo lectura en verde contra las URLs públicas (sección 10): cabeceras, CORS, bundle apuntando al API, sin acceso anónimo.
 - [ ] Respaldo del volumen programado y una restauración probada con `verify_ledger`.
 
 ## 8. Opciones de host
@@ -192,6 +193,11 @@ docker compose -f deploy/staging/docker-compose.yml up -d --build --wait
 #    firmado, compra, recibo, revocación y ledger
 python -m scripts.staging_smoke --api http://127.0.0.1:18000 --mailpit http://127.0.0.1:18025
 
+# 4b. El mismo recorrido en Chromium (Playwright), con el código leído de Mailpit (sección 10)
+(cd frontend && npx playwright install chromium && \
+  E2E_SMOKE_URL=http://127.0.0.1:18080 E2E_SMOKE_API_URL=http://localhost:18000 \
+  E2E_SMOKE_EXPECT_SOURCE=demo E2E_SMOKE_MAILPIT_URL=http://127.0.0.1:18025 npm run e2e:smoke)
+
 # 5. Apagar (con -v borra también la base de staging)
 docker compose -f deploy/staging/docker-compose.yml down -v
 ```
@@ -216,3 +222,40 @@ docker compose -f deploy/staging/docker-compose.yml down -v
 - cualquier servidor estático sobre `frontend/dist`.
 
 Evidencia del ensayo del 18 dic 2026 (Windows 11, Docker Desktop 29.1.3): `docs/pr/fase-9a.md`.
+
+## 10. Humo de navegador (Playwright)
+
+`frontend/e2e/smoke.spec.ts` prueba un despliegue **ya arriba** con Chromium real. Se
+configura solo con variables; no levanta nada:
+
+| Variable | Qué es |
+|---|---|
+| `E2E_SMOKE_URL` | URL pública del frontend (obligatoria: activa el modo humo). |
+| `E2E_SMOKE_API_URL` | URL pública del API (obligatoria). |
+| `E2E_SMOKE_EXPECT_SOURCE` | Opcional: `web` o `demo`; falla si el API sirve otra fuente. |
+| `E2E_SMOKE_MAILPIT_URL` | Opcional: API de un capturador Mailpit. Solo en staging. |
+
+**Solo lectura (lo que se corre en vivo, 9B).** Sin `E2E_SMOKE_MAILPIT_URL` el humo no
+inicia sesión, no pide códigos y no crea nada: ni basura en la base ni correos. Comprueba:
+- `/health` y la fuente de ofertas;
+- que `/mandates`, `/keys`, `/ledger/verify` y `/audit` den 401 sin sesión, y `/verify` sin
+  credencial de servicio;
+- que CORS responda al origen del frontend y a ningún otro;
+- que el documento traiga las cabeceras de seguridad de `deploy/staging/nginx.conf`;
+- que el bundle se compiló con `VITE_API_BASE` = este API;
+- que la pantalla de login cargue sin errores de consola y que una ruta interna no dé 404.
+
+```bash
+cd frontend && npx playwright install chromium
+E2E_SMOKE_URL=https://app.tu-dominio E2E_SMOKE_API_URL=https://api.tu-dominio \
+  E2E_SMOKE_EXPECT_SOURCE=web npm run e2e:smoke
+```
+
+**Flujo completo (staging).** Con `E2E_SMOKE_MAILPIT_URL` recorre además login con el
+código que llega por correo, registro del dispositivo con step-up, firma, compra, recibo y
+revocación. El CI lo corre en cada PR contra el staging de docker compose. En vivo el flujo
+completo con un buzón real es el `scripts/staging_smoke.py` del checklist (sección 7).
+
+El E2E de desarrollo (`npm run e2e`, sin `E2E_SMOKE_URL`) es otra cosa: levanta su propio
+backend en modo desarrollo con una base nueva (`frontend/e2e/backend.mjs`) y no toca ningún
+despliegue.

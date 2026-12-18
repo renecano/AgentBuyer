@@ -19,3 +19,8 @@ coverage.xml
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+
+# E2E con Playwright (Fase 11): build propio, reportes y trazas locales.
+frontend/e2e/.dist/
+frontend/playwright-report/
+frontend/test-results/
