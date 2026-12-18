@@ -184,6 +184,14 @@ ATTACKS: tuple[Attack, ...] = (
         "Muchas cuentas suman corridas sin límite (tope global P-16)",
         ("tests/test_fase9a.py::test_global_cap_stops_every_user_with_a_clear_429",),
     ),
+    Attack(
+        "Costo",
+        "Búsqueda pagada por una ruta que no consume las cuotas (POST /merchant/search, retirada)",
+        (
+            "tests/test_agent_search_integration.py::test_there_is_no_search_route_outside_the_agent_run",
+            "tests/test_agent_search_integration.py::test_only_the_agent_loop_reaches_the_paid_web_search",
+        ),
+    ),
 )
 
 

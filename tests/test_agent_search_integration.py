@@ -1,5 +1,5 @@
-"""Integración del descubrimiento real: /merchant/search y /agent/run con
-search_fields. La red SIEMPRE va mockeada (se parcha _call_web_search)."""
+"""Integración del descubrimiento real: /agent/run con search_fields (y que no haya
+otra ruta a la búsqueda pagada). La red SIEMPRE va mockeada (se parcha _call_web_search)."""
 
 import json
 
@@ -55,37 +55,34 @@ def web_mandate(allowed_merchants: list[str]) -> dict:
     }
 
 
-def test_merchant_search_endpoint_returns_offers(client, monkeypatch, auth_headers):
-    monkeypatch.setattr(merchant_search, "_call_web_search", lambda p: json.dumps(WEB_OFFERS))
-    response = client.post(
-        "/merchant/search", json={"category": "flights", "fields": SEARCH_FIELDS}, headers=auth_headers
+def test_there_is_no_search_route_outside_the_agent_run(client, monkeypatch):
+    """Hallazgo de la Fase 12: POST /merchant/search lanzaba la búsqueda web real (con costo)
+    sin las cuotas de P-16. Se retiró; la búsqueda solo ocurre dentro de /agent/run."""
+    calls = []
+    monkeypatch.setattr(
+        merchant_search, "_call_web_search", lambda p: calls.append(p) or json.dumps(WEB_OFFERS)
     )
-    assert response.status_code == 200
-    offers = response.json()
-    assert len(offers) == 2 and offers[0]["merchant"] == "Despegar"
+    response = client.post("/merchant/search", json={"category": "flights", "fields": SEARCH_FIELDS})
+    assert response.status_code in (404, 405)
+    assert calls == []
+    assert "/merchant/search" not in client.get("/openapi.json").json()["paths"]
 
 
-def test_merchant_search_endpoint_validates_body(client, auth_headers):
-    assert (
-        client.post(
-            "/merchant/search", json={"category": "yates", "fields": {}}, headers=auth_headers
-        ).status_code
-        == 422
+def test_only_the_agent_loop_reaches_the_paid_web_search():
+    """Guardián estático: ninguna ruta llama a la búsqueda pagada directamente; solo
+    core/agent_loop.py (detrás de las cuotas de /agent/run)."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    callers = sorted(
+        str(path.relative_to(root)).replace("\\", "/")
+        for folder in ("api", "core")
+        for path in (root / folder).rglob("*.py")
+        if "search_merchant_offers(" in path.read_text(encoding="utf-8")
+        and path.name != "merchant_search.py"
+        and "tests" not in path.parts
     )
-    assert (
-        client.post(
-            "/merchant/search", json={"category": "flights", "fields": "x"}, headers=auth_headers
-        ).status_code
-        == 422
-    )
-    assert (
-        client.post(
-            "/merchant/search",
-            json={"category": "flights", "fields": SEARCH_FIELDS, "max_results": 99},
-            headers=auth_headers,
-        ).status_code
-        == 422
-    )
+    assert callers == ["core/agent_loop.py"]
 
 
 def test_agent_run_uses_web_offers_when_search_fields_present(client, signed_poster, monkeypatch):
