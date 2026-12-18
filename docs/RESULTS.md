@@ -1,7 +1,7 @@
 # Resultados medidos
 
 > **Generado** por `python -m scripts.benchmarks.run_all` (no editar a mano: se regenera completo).
-> Commit medido `353a8b2-dirty` (`-dirty` = con cambios sin commit al generar) · 2026-12-18 20:14 UTC · datos crudos en `docs/results/results.json`.
+> Commit medido `4491157` (`-dirty` = con cambios sin commit al generar) · 2026-12-18 20:17 UTC · datos crudos en `docs/results/results.json`.
 
 **Todo se midió en LOCAL.** Todavía no hay despliegue en vivo (Fase 9B): ninguna cifra de
 este documento es de producción, de red ni de TLS. Las latencias son del servidor en proceso.
@@ -22,15 +22,15 @@ App real en **modo producción** (sin `AUTH_DEV_MODE`), base SQLite nueva migrad
 
 | Operación | N | p50 | p95 | p99 | media | mín | máx |
 |---|---|---|---|---|---|---|---|
-| `POST /mandates` (verifica la firma Ed25519 de la persona, la llave, el nonce y guarda) | 500 | 9.85 | 11.29 | 16.60 | 10.15 | 8.49 | 50.05 |
-| `POST /verify` (firma de la persona y del agente, anti-replay, engine, firewall determinista, reserva atómica, ledger) | 500 | 13.44 | 16.76 | 22.04 | 13.87 | 11.04 | 37.09 |
-| Ed25519: firmar los bytes de un mandato (728 B) | 5000 | 0.05 | 0.09 | 0.11 | 0.06 | 0.05 | 0.89 |
-| Ed25519: verificar esa firma | 5000 | 0.14 | 0.23 | 0.29 | 0.15 | 0.13 | 1.21 |
-| Canonicalización JCS del mandato (spec v2) | 1000 | 0.20 | 0.26 | 0.37 | 0.20 | 0.19 | 0.67 |
+| `POST /mandates` (verifica la firma Ed25519 de la persona, la llave, el nonce y guarda) | 500 | 10.55 | 14.08 | 30.14 | 11.08 | 7.66 | 50.07 |
+| `POST /verify` (firma de la persona y del agente, anti-replay, engine, firewall determinista, reserva atómica, ledger) | 500 | 13.11 | 15.67 | 20.79 | 13.43 | 10.54 | 49.33 |
+| Ed25519: firmar los bytes de un mandato (728 B) | 5000 | 0.04 | 0.04 | 0.07 | 0.04 | 0.04 | 0.11 |
+| Ed25519: verificar esa firma | 5000 | 0.10 | 0.11 | 0.17 | 0.10 | 0.10 | 0.43 |
+| Canonicalización JCS del mandato (spec v2) | 1000 | 0.16 | 0.19 | 0.28 | 0.17 | 0.16 | 0.40 |
 
-Veredictos de las 500 verificaciones medidas: APPROVE 500. Verificar la cadena completa del ledger (1040 eventos): 51.0 ms, válida: True.
+Veredictos de las 500 verificaciones medidas: APPROVE 500. Verificar la cadena completa del ledger (1040 eventos): 29.5 ms, válida: True.
 
-Lectura: la criptografía es una fracción pequeña de cada petición (verificar una firma ronda 0.14 ms frente a 13.4 ms de `/verify`); el resto es validación, transacciones SQLite con escritura síncrona y el evento del ledger. Sin búsqueda de OpenAI: `/agent/run` con búsqueda real depende de la latencia del proveedor y no se mide aquí.
+Lectura: la criptografía es una fracción pequeña de cada petición (verificar una firma ronda 0.10 ms frente a 13.1 ms de `/verify`); el resto es validación, transacciones SQLite con escritura síncrona y el evento del ledger. Sin búsqueda de OpenAI: `/agent/run` con búsqueda real depende de la latencia del proveedor y no se mide aquí.
 
 ## 2. Matriz de ataques
 

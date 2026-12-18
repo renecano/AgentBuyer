@@ -44,7 +44,8 @@ Rama `fase-10-resultados`. Tests al cierre: **1103 pytest (cobertura 90,81 %) + 
 
 Las cifras completas están en `docs/RESULTS.md`.
 
-- **Latencia (p50):** `/mandates` 10,3 ms y `/verify` 12,6 ms. La criptografía pesa poco: verificar una firma
+- **Latencia (p50, corrida final sobre `4491157`):** `/mandates` 10,6 ms y `/verify` 13,1 ms; el p99 varía
+  entre corridas (de 15 a 30 ms en `/mandates`) por la carga del equipo. La criptografía pesa poco: verificar una firma
   Ed25519 tarda unos 0,10 ms. El resto del tiempo se va en validación, transacciones SQLite y el ledger.
 - **Ataques:** 24/24 bloqueados, en 78 casos.
 - **Alternativas** (ataques bloqueados de 6):
