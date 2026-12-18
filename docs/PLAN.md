@@ -36,6 +36,7 @@ René pidió que Claude Code ejecute el plan completo por su cuenta: hacer los c
 - El CI sigue rojo después de dos intentos de arreglo razonados.
 - Una decisión de producto que el plan no cubre, o que contradice una D-xx.
 - La auditoría de cierre (13.1) encuentra algo crítico o alto abierto.
+- Llegar a 9B (despliegue en vivo, requiere cuentas) y antes del tag `v1.0.0` (D-22).
 - Cualquier acción irreversible fuera de lo descrito.
 
 **Prohibido siempre:** `git push --force`, reescribir historia publicada, borrar `main`, cambiar configuración del repo en GitHub, commitear secretos o `.env`.
@@ -48,8 +49,8 @@ René pidió que Claude Code ejecute el plan completo por su cuenta: hacer los c
 
 | | |
 |---|---|
-| Rama activa | ninguna: la Fase 8 se mergea a `main` con este cierre (PR #6) |
-| `main` | merge de la Fase 8 (PR #6); el hash queda en la bitácora del siguiente commit |
+| Rama activa | `fase-9a-preparacion` (desde `main` tras este commit) |
+| `main` | `d87592c` — merge de la Fase 8 (PR #6), CI verde |
 | Tests | 1017 pytest + 275 Vitest |
 
 **Hecho:**
@@ -64,7 +65,7 @@ René pidió que Claude Code ejecute el plan completo por su cuenta: hacer los c
 
 **Lo que sigue abierto, comprobado en el repo:**
 
-- OTP, challenges y rate limits en memoria por P-10 (enganche a Redis documentado); las llaves del agente cambian en cada reinicio hasta el 9.1.
+- OTP, challenges y rate limits en memoria por P-10 (enganche a Redis documentado); las llaves del agente cambian en cada reinicio hasta el 9A.
 - README y `docs/` describen el proyecto del hackathon; no hay `LICENSE` (Fase 12, P-14).
 
 ---
@@ -113,6 +114,8 @@ René pidió que Claude Code ejecute el plan completo por su cuenta: hacer los c
 | D-18 | `expires_at` es obligatorio y posterior a `created_at` (ISO 8601 UTC con `Z`, segundos) | Un mandato firmado sin vencimiento sería una autorización eterna |
 | D-19 | La vigencia elegida como fecha vence al **final de ese día en la zona horaria local del navegador**, convertida a UTC; la confirmación muestra fecha, hora y zona | Es lo que una persona entiende por "válido hasta el 30" |
 | D-20 | Modo autónomo: Claude Code verifica, hace push, mergea fases y sigue el plan (sección 0b) | Pedido de René, 16 nov 2026 |
+| D-21 | Agotar el presupuesto mensual da **ESCALATE** (decide la persona), como todos los límites del engine; la persona puede aprobar por encima a propósito | Confirmado por René (18 dic 2026) tras el 8.3: el presupuesto es un límite, no una precondición dura; la persona sigue mandando |
+| D-22 | La `v1.0.0` **no** se etiqueta sin despliegue en vivo verificado. La Fase 13 deja listas las notas de release y Claude Code se detiene antes del tag | René, 18 dic 2026: una release que dice "en vivo" sin estarlo sería teatro |
 
 ### Límites conocidos (se documentan, no se esconden)
 
@@ -142,10 +145,10 @@ René adoptó las recomendaciones al pedir que el plan se ejecute completo. Pued
 | P-10 | SQLite con SQLAlchemy 2 + Alembic; OTP/challenges/rate limits en memoria con punto de enganche a Redis |
 | P-11 | Opción B: fixtures firmadas en tests + `scripts/bootstrap_demo.py` solo en dev; fuera el seed y `system_seal` |
 | P-12 | UI, API y README en inglés (README con resumen en español); comentarios existentes sin reescritura masiva |
-| P-13 | **Pendiente de René** (cuentas y costos). Claude Code prepara todo lo que no requiera cuentas y se detiene |
+| P-13 | **Pendiente de René** (cuentas y costos; hoy no hay cuentas de hosting disponibles ni llave de OpenAI). Claude Code prepara todo lo que no requiera cuentas en el **9A**; el despliegue en vivo (**9B**) va al final |
 | P-14 | **Pendiente de René** (confirmar con Ana Paola Oviedo y dglvanp). Hasta entonces: sección de créditos sí, licencia no |
 | P-15 | Un solo cliente LLM configurable; modelo verificado al implementar; fail-closed |
-| P-16 | Cuota configurable por usuario (por defecto 20 corridas/día) y tope global diario configurable; al agotarse, error claro. El límite de gasto en la cuenta de OpenAI lo configura René |
+| P-16 | **Ajustada por René (18 dic 2026):** cuota por usuario de 20 corridas/día y tope global configurable con default **200 corridas/día**, persistente; al agotarse, 429 con mensaje claro. René ajusta el valor en el 9B y configura el límite de gasto en su cuenta de OpenAI |
 | P-17 | **Resuelta por René (16 nov 2026): retirar `POST /mandates/{id}/reset`.** Reiniciar un mandato agotado autorizaría más compras sin firma; para seguir comprando se crea y firma un mandato nuevo. El acto 1 de la demo crea y firma un mandato nuevo en lugar de resetear. Se aplica en el 7.2 |
 | P-18 | **Resuelta por René (18 dic 2026): spec firmada v2 (`"agentbuyer:mandate:v2"`) que añade `monthly_budget_cents`; v1 sigue verificando.** Se aplica en el 8.3 |
 
@@ -225,13 +228,16 @@ René adoptó las recomendaciones al pedir que el plan se ejecute completo. Pued
 | 8 | 8.1 | Dependencias y CI modernos (Vite, Node, matriz Python) | Infra | — |
 | 8 | 8.2 | Calidad estática y seguridad de la cadena de suministro | Infra | — |
 | 8 | 8.3 | Mandato firmado v2: presupuesto mensual firmado + recibo de escalación | Ambos | P-18 |
-| 9 | 9.1 | Despliegue en vivo | Infra | P-13, P-16 |
-| 10 | 10.1 | Evidencia medida (`docs/RESULTS.md`) | Ambos | — |
-| 11 | 11.1 | E2E con Playwright (local y humo en vivo) | Frontend | — |
-| 12 | 12.1 | README nivel Helada, ADRs, modelo de amenazas, licencia | Docs | P-14 |
-| 13 | 13.1 | Auditoría de cierre y release `v1.0.0` | Todo | — |
+| 9A | 9A.1 | Preparación del despliegue sin cuentas (imagen, topes, llave del agente, modo sin OpenAI, staging local, guía) | Infra + backend | P-16 |
+| 10 | 10.1 | Evidencia medida en local (`docs/RESULTS.md`) | Ambos | — |
+| 11 | 11.1 | E2E con Playwright contra el entorno local (el humo en vivo queda escrito) | Frontend | — |
+| 12 | 12.1 | README nivel Helada, ADRs, modelo de amenazas (licencia según P-14) | Docs | P-14 |
+| 13 | 13.1 | Auditoría de cierre y notas de release `v1.0.0` (sin tag, D-22) | Todo | — |
+| 9B | 9B.1 | Despliegue en vivo, humo E2E en vivo y tag `v1.0.0` (ALTO: cuentas) | Infra | P-13, P-16 |
 
 Orden pensado por dependencias: la firma (3) va antes de cerrar rutas (4) porque cambia el contrato de creación; el engine (5) antes de persistir (6) para no migrar dos veces el modelo de dinero; la persistencia antes del despliegue (9); la evidencia, el E2E y la documentación al final porque describen el sistema terminado.
+
+**Reordenado el 18 dic 2026 (René):** no hay cuentas de hosting ni llave de OpenAI disponibles, así que la Fase 9 se divide. El **9A** prepara todo lo que no requiere cuentas y va ahora; el **9B** (despliegue en vivo) va al final, después de la 13. Orden: 9A → 10 → 11 → 12 → 13 → 9B. `docs/PLAN.md` se queda en su sitio hasta cerrar el 9B (el 12.1 pedía moverlo a `docs/history/`, pero el plan sigue en uso para la 13 y el 9B).
 
 ---
 
@@ -788,25 +794,38 @@ Cierre: PR → `main` con CI verde.
 
 ---
 
-## 12. Fase 9 — Despliegue en vivo `⛔ requiere P-13, P-16`
+## 12. Fase 9A — Preparación del despliegue sin cuentas `requiere P-16`
 
-Rama: `fase-9-deploy`.
+Rama: `fase-9a-preparacion`. Todo lo que no requiere cuentas, sin bajar el nivel. Lo que sí las requiere es el 9B (sección 16b), al final.
 
-**Verificación de René:** abrir la URL pública desde el teléfono, iniciar sesión con un correo real, enrolar, firmar un mandato y hacer una compra.
+**Verificación (navegador):** el ensayo de producción en local ("staging local"): backend sin `AUTH_DEV_MODE`, frontend compilado servido como estático y un SMTP local de captura; login con el código recibido por correo (en el capturador), enrolar, firmar, comprar, revocar y ver el recibo.
 
 ```
-Lee docs/PLAN.md y aplica todas las reglas. Rama fase-9-deploy.
-DECISIÓN P-13: <...>   DECISIÓN P-16: <...>
-- Configuración de despliegue del backend (Dockerfile o la que pida el host), disco
-  persistente para SQLite, migraciones al arrancar, healthcheck.
-- Frontend estático con VITE_API_BASE de producción; CORS solo para ese origen.
-- Producción con AUTH_DEV_MODE apagado, JWT_SECRET y SERVICE_API_KEY generados, SMTP real.
-- Cuotas de OpenAI según P-16.
-- docs/DEPLOY.md: pasos exactos para desplegar desde cero y rotar secretos.
-- Workflow de despliegue (o instrucciones) que solo despliega con CI verde.
-NO subas secretos al repo: lista las variables que René debe cargar en el host.
-Commit: "deploy: configuracion de produccion y guia de despliegue".
+Lee docs/PLAN.md y aplica todas las reglas. Rama fase-9a-preparacion.
+DECISIÓN P-16: cuota por usuario 20/día; tope global configurable, default 200/día.
+- Dockerfile del backend (multi-stage, usuario no root, migraciones al arrancar,
+  healthcheck) y job de CI que construye la imagen y la arranca con configuración de
+  producción (sin AUTH_DEV_MODE, JWT_SECRET y SERVICE_API_KEY de prueba generados en el
+  job) para un humo: /health, arranque que falla sin JWT_SECRET, ledger verificado.
+- Tope global diario de P-16 (además de la cuota por usuario), persistente, con 429 claro.
+- Llave del agente persistente: privada desde el entorno en producción (fail-closed si
+  falta fuera de dev), generada solo en dev; documentado cómo generarla y rotarla.
+- Modo local sin OpenAI, honesto: sin OPENAI_API_KEY la demo completa funciona con ofertas
+  de demostración ROTULADAS como tales en la UI y en el ledger; nunca se presentan como
+  búsqueda real. Con llave, búsqueda real. Test de ambos caminos.
+- Ensayo de producción en local ("staging local"): backend en modo producción + frontend
+  compilado como estático + SMTP local de captura; login con código recibido por correo,
+  enrolar, firmar, comprar, revocar, recibo. Docker compose si hay Docker; si no, procesos
+  locales y docker compose probado solo en CI (no instalar Docker Desktop).
+- docs/DEPLOY.md agnóstico de proveedor: variables, generación de secretos, disco
+  persistente, CORS, rotación de secretos, checklist de producción, y una sección por
+  opción de host (backend con disco: Fly.io / Render / Railway; frontend estático:
+  Cloudflare Pages / Netlify / Vercel). No configurar ningún proveedor concreto.
+- Arreglo de paso: la etiqueta cruda "human_review" del panel de verificación.
+Commit: "deploy: preparacion de produccion sin cuentas".
 ```
+
+Cierre de fase normal (merge a `main`, CI verde, rama borrada).
 
 ---
 
@@ -818,6 +837,8 @@ Rama: `fase-10-resultados`.
 Lee docs/PLAN.md y aplica todas las reglas. Rama fase-10-resultados.
 Paso 10.1: evidencia reproducible en docs/RESULTS.md, generada por scripts/benchmarks/ (un
 comando la regenera completa).
+AJUSTE (18 dic 2026): todo se mide en LOCAL; declara el hardware real y que todavía no hay
+despliegue (las cifras en vivo llegan, si se quieren, en el 9B).
 1. Latencia de /verify y de creación de mandato (p50/p95/p99, N fijo, hardware declarado:
    laptop Windows de 8 GB) y costo aislado de firma/verificación Ed25519.
 2. Matriz de ataques: cada ataque (bypass de firma A–E, 12 tokens JWT inválidos, squatting
@@ -845,6 +866,8 @@ Paso 11.1: Playwright con Chromium real (WebCrypto Ed25519 nativo).
   usuario en el mismo navegador no ve ni usa la llave del primero.
 - Job de CI separado (no bloquea el job rápido) y modo "humo" contra la URL en vivo sin
   crear basura (o con limpieza).
+AJUSTE (18 dic 2026): Playwright corre contra el entorno local; el humo en vivo queda
+escrito y se ejecuta en el 9B.
 Commit: "test: e2e con Playwright del flujo completo".
 ```
 
@@ -865,7 +888,9 @@ test o docs/RESULTS.md). Lo que no tenga evidencia se borra.
 README.md:
 1. El problema (agentes que compran por humanos) con fuentes reales citadas.
 2. Qué hace AgentBuyer, en una pantalla, con captura/GIF del flujo real.
-3. Cómo probarlo: URL en vivo y local paso a paso (incluye JWT_SECRET/AUTH_DEV_MODE).
+3. Cómo probarlo: local completo paso a paso, con y sin llave de OpenAI (incluye
+   JWT_SECRET/AUTH_DEV_MODE), y una sección "En vivo" que dice claramente que está
+   pendiente (9B), sin URL inventada.
 4. Resultados medidos (resumen de RESULTS.md) y comparación con alternativas simples.
 5. Arquitectura (diagrama mermaid del flujo REAL actual) y mapa del repo.
 6. Seguridad: modelo de identidad (user/admin/service), firma humana, ledger; qué protege y
@@ -887,7 +912,9 @@ docs/:
 - SECURITY.md (cómo reportar), LICENSE, CONTRIBUTING corto.
 - PRESENTATION.md y slides.html: actualizar al sistema real o retirar (slides.html cita un
   demo/app.py que no existe).
-- docs/PLAN.md: muévelo a docs/history/ como registro del proceso.
+- docs/PLAN.md: se queda en su sitio hasta cerrar el 9B (sigue en uso); entonces pasa a
+  docs/history/ como registro del proceso.
+P-14 sigue pendiente: sección de origen y créditos sí, LICENSE no.
 Commit: "docs: documentacion completa con evidencia, modelo de amenazas y licencia".
 ```
 
@@ -905,9 +932,33 @@ Paso 13.1: SOLO LECTURA primero.
    docs/history/audit-closure.md.
 3. Si queda algo crítico o alto abierto, DETENTE y repórtalo: no hay release.
 Si todo cierra: commit del documento con "docs: cierre de auditoria".
+4. D-22: prepara las notas de release en docs/release/v1.0.0.md y DETENTE antes del tag.
 ```
 
-René: tag `v1.0.0` con notas de release, descripción y topics del repo en GitHub, pin en su perfil y enlace desde el portafolio.
+René (en el 9B, con el despliegue verificado): tag `v1.0.0` con esas notas, descripción y topics del repo en GitHub, pin en su perfil y enlace desde el portafolio.
+
+---
+
+## 16b. Fase 9B — Despliegue en vivo (al final) `⛔ requiere P-13, P-16`
+
+Rama: `fase-9b-deploy`. **Condición de ALTO hasta que René tenga las cuentas** (hosting del backend con disco, frontend estático, correo, OpenAI, DNS).
+
+**Verificación de René:** abrir la URL pública desde el teléfono, iniciar sesión con un correo real, enrolar, firmar un mandato y hacer una compra.
+
+```
+Lee docs/PLAN.md y aplica todas las reglas. Rama fase-9b-deploy.
+DECISIÓN P-13: <host backend, host frontend, dominio, correo>   DECISIÓN P-16: <tope global>
+- Configuración del proveedor elegido a partir de lo preparado en el 9A (imagen, disco
+  persistente, migraciones al arrancar, healthcheck) siguiendo docs/DEPLOY.md.
+- Frontend estático con VITE_API_BASE de producción; CORS solo para ese origen.
+- Producción con AUTH_DEV_MODE apagado, secretos generados y cargados por René, SMTP real.
+- Workflow de despliegue que solo despliega con CI verde.
+- Humo E2E en vivo (escrito en el 11.1) y cifras en vivo si se quieren.
+- README: la sección "En vivo" con la URL real.
+- Tag v1.0.0 con docs/release/v1.0.0.md (D-22); docs/PLAN.md pasa a docs/history/.
+NO subas secretos al repo.
+Commit: "deploy: despliegue en vivo".
+```
 
 ---
 
@@ -957,4 +1008,5 @@ René: tag `v1.0.0` con notas de release, descripción y topics del repo en GitH
 | 2026-12-18 | 8.2 Calidad estática y cadena de suministro | `47b2745` | 950 / 243 | Python: ruff 0.17.6 (por defecto + pycodestyle + bandit S; pyproject.toml) y `ruff format` sobre todo el repo (80 archivos, sin cambio de comportamiento: 939 verdes antes y después); excepciones razonadas y acotadas: E501 (el largo lo decide el formateador), S101/S105/S311 solo en tests, E402 solo en api/main.py (load_dotenv antes de importar), B008 con las llamadas de FastAPI declaradas inmutables; cada noqa lleva su porqué (catch-all fail-closed del engine y la gramática, catch-all de envío de correo que solo registra el tipo para no volcar el email en un traceback, secreto solo-dev del JWT, constante de la migración 0002 ya aplicada). Arreglos reales que pidió bandit: Jinja con select_autoescape explícito (y un test nuevo: el texto plano del recibo NO se escapa; la mutación default=True sobrevivía), HttpTransport de la demo solo acepta http(s) antes de urlopen (+5 tests). mypy 2.4.1 gradual: base con check_untyped_defs en todo el producto; estricto en core.auth_config, core.auth_tokens, mandate.* y api.security. Hallazgo: `strict = true` dentro de un override se aplica a TODO el proyecto en mypy 2.x (177 errores fuera de la lista), así que el override lista las banderas una por una. 35 errores reales resueltos sin cast ni ignore: is_cents pasa a TypeGuard[int] (no TypeIs: un entero negativo da False sin dejar de ser int); exponentes NaN/Inf de Decimal rechazados explícitamente en la canonicalización y la spec; _check_price_below ya no compara con un límite inválido (+5 tests); /verify rechaza un APPROVE sin monto válido antes del firewall y de la reserva, y cada paso vuelve a rechazar por su cuenta (+1 test; al reestructurar, una versión intermedia con `and amount is not None` habría sido fail-open si alguien quitaba la guarda: se corrigió); dueño None en POST /mandates → 403 explícito; lecturas imposibles tras insertar/revocar con error explícito. Frontend: ESLint 10.16 + typescript-eslint 8.74 (recommendedTypeChecked) + react-hooks 7.1.1: 39 hallazgos, cero reglas apagadas (y se quitó el único eslint-disable que había). Arreglos: cargas de Mission Control, My purchases, Audit y la tarjeta de llave tocan estado solo en callbacks de la respuesta y nunca tras desmontar o cambiar de cuenta (antes una lectura tardía de la cuenta anterior podía pisar la nueva); App monta Mission Control y My purchases con key = mandato; caída de sesión, carteles de la demo y cambio de cuenta se ajustan durante el render en vez de en efectos; refs escritos en render → hook useLatest (layout effect); rechazos de IndexedDB con Error en vez de null; mock tipado. Cobertura con umbral = medida real redondeada hacia abajo: backend 89,22 % con ramas (fail_under 89); Vitest 31,45/22,91/29,31/31,91 (umbrales 31/22/29/31): la lógica de src/lib ronda el 80 %, los componentes React están en 0 % (tests en Node sin DOM; los cubre el navegador y, desde la Fase 11, el E2E). Cadena de suministro: job supply-chain con pip-audit 2.10.1 (lock aparte, requirements-audit.txt) y npm audit, ambos limpios; actions fijadas por SHA; permissions: contents: read; Dependabot (pip, npm con grupos vite/eslint, actions); .pre-commit-config.yaml opcional con hooks locales (sin dependencias nuevas), documentado en el README. Mutaciones: ESLint (setState en efecto), ruff (default mutable), mypy (TypeGuard[str]), umbrales de cobertura (pytest y Vitest), autoescape, esquema http(s), guarda de monto y de price_below: todas detectadas. CI replicado en venv limpio 3.13: pip check, ruff, format, mypy, 950 verdes con 89,22 %; npm ci, lint, build, 243 con cobertura, audits limpios. Navegador (Vite 8 dev): flujo y demo de 5 actos (APPROVE, APPROVE, REJECT, REJECT), UI sin español, 18/18 X-Request-ID; guion nuevo del 8.2: REFRESH de My purchases y Audit, 401 → aviso y wizard en el paso 1, otra cuenta en el mismo navegador ve su llave REQUIRED y no el mandato de A, cartel del wizard y del acto (se oculta solo a los ~4,4 s); sin errores de consola salvo el 401 forzado |
 | 2026-12-18 | 8.2 arreglo del CI | `eacaa60` | 950 / 243 | El job ruff + mypy falló en Linux con EXE001: run_demo.py tiene shebang pero no el bit ejecutable en git (ruff no revisa permisos en Windows, por eso no salió en la réplica local). Es un script que se ejecuta: se marca 100755 en git en vez de quitar el shebang |
 | 2026-12-18 | 8.3 Mandato firmado v2 + recibo de escalación | `45d3c0d` | 1017 / 275 | P-18. Spec v2 (`agentbuyer:mandate:v2`) en Python y TS: v1 + `constraints.monthly_budget` opcional (monto como max_amount_per_purchase) firmado como `monthly_budget_cents` (entero > 0); `null` o 0 se rechazan (para no tenerlo, se omite). D-17 en ambas versiones; v1 con presupuesto → 422. El `purpose` va en los bytes firmados y en el cuerpo (sin él, v1); el documento guardado lo conserva y uno anterior al 8.3 sin `purpose` se lee como v1 (verifica sin migrar). shared/mandate_signing_vectors_v2.json: 5 vectores + 11 inválidos, RFC 8032, leídos por pytest y Vitest (mismos bytes y firmas en los dos lados; v2 sin presupuesto = v1 con otro purpose, byte a byte). El wizard firma v2 y ofrece el presupuesto (opcional, vacío por defecto); la confirmación lo dice; Mission Control ("THIS MONTH (UTC)") y My purchases muestran lo gastado en el mes contra el presupuesto: las lecturas de mandatos traen `month_usage` (cambio de contrato deliberado, R4). Recibo de escalación: /verify guarda en la verificación ESCALATE los datos del recibo (comercio, nombre, moneda, descripción, URL; el agente ahora firma `merchant_name` en el intento) y approve_escalation lo envía al dueño verificado DESPUÉS de la transacción (un fallo de SMTP no deshace la decisión), con el texto "you approved this purchase when Saturday asked for your review" (R12); helper común `deliver_purchase_receipt`. **Decisión propia:** con el presupuesto agotado la compra siguiente NO se aprueba sola y no consume nada, pero el veredicto es ESCALATE (decide la persona), no REJECT: es la semántica del 5.2 para todo límite del engine, con test de que una aprobación humana puede superar el presupuesto a propósito; en el navegador la persona la rechaza y queda REJECTED. Una escalación registrada antes del 8.3 (sin datos de compra) se aprueba pero no inventa recibo. Mutaciones: 15 en Python (v2 sin firmar el presupuesto, v1 con presupuesto, reconstrucción sin presupuesto, presupuesto 0, sin purpose leído como v2, purpose del cuerpo ignorado, payload siempre v1, cualquier purpose, purpose no guardado, sin recibo, recibo "lo aprobó Saturday", escalación sin datos de recibo, recibo al human.email, engine sin presupuesto, month_usage de por vida) y 5 en TS: todas detectadas. Navegador: v2 con presupuesto 240 → 2 compras APPROVED ($240 of $240) → la 3.ª NEEDS APPROVAL con el check Monthly budget en rojo → DECLINE → REJECTED; My purchases "$240 of $240"; 7.2 y 8.2 sin regresiones |
-| 2026-12-18 | Cierre de la Fase 8 | (este commit) | 1017 / 275 | docs/pr/fase-8.md; PR #6 → main con CI replicado en limpio desde `git archive HEAD` (Python 3.13 + requirements-dev, npm ci) |
+| 2026-12-18 | Cierre de la Fase 8 | `03585e4` (merge `d87592c`) | 1017 / 275 | docs/pr/fase-8.md; PR #6 → main con CI replicado en limpio desde `git archive HEAD` (Python 3.13 + requirements-dev, npm ci) |
+| 2026-12-18 | Plan: Fase 9 dividida en 9A/9B; D-21, D-22; P-16 ajustada | (este commit) | 1017 / 275 | Pedido de René: sin cuentas de hosting ni llave de OpenAI por ahora. Nuevo orden 9A → 10 → 11 → 12 → 13 → 9B. D-21 (presupuesto agotado = ESCALATE) y D-22 (sin tag v1.0.0 sin despliegue en vivo verificado). P-16: 20/día por usuario y tope global 200/día por defecto. Ajuste propio: docs/PLAN.md no se mueve a docs/history/ en el 12.1 porque la 13 y el 9B lo siguen usando; se mueve al cerrar el 9B |
