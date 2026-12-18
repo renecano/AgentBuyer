@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from cryptography.hazmat.primitives import serialization
@@ -56,7 +57,15 @@ def stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-class Mailbox:
+class Mailbox(Protocol):
+    """Un buzón de prueba: Mailpit en staging; en los tests, un capturador en memoria."""
+
+    def seen(self, recipient: str) -> set[str]: ...
+
+    def wait_for(self, recipient: str, subject: str, *, after: set[str], timeout: float = 20.0) -> dict: ...
+
+
+class MailpitMailbox:
     """Lee los correos que capturó Mailpit (API HTTP v1)."""
 
     def __init__(self, base: str, http: httpx.Client):
@@ -90,11 +99,14 @@ def code_from(message: dict) -> str:
 
 
 def run(
-    api: str, mailpit: str, expect_source: str, service_key: str | None, steps: list[dict[str, Any]]
+    http: httpx.Client,
+    mail: Mailbox,
+    expect_source: str,
+    service_key: str | None,
+    steps: list[dict[str, Any]],
 ) -> None:
-    """Corre los pasos en orden; cada uno se anota en `steps` (también el que falla)."""
-    http = httpx.Client(base_url=api.rstrip("/"), timeout=90.0)
-    mail = Mailbox(mailpit, httpx.Client(timeout=10.0))
+    """Corre los pasos en orden; cada uno se anota en `steps` (también el que falla).
+    `http` apunta a la API (base_url); en los tests es el TestClient de la app."""
     email = f"staging.{secrets.token_hex(4)}@example.com"
     state: dict[str, Any] = {}
 
@@ -302,7 +314,10 @@ def run(
         step(name, action)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None, *, http: httpx.Client | None = None, mail: Mailbox | None = None
+) -> int:
+    """CLI. `http` y `mail` permiten correr el mismo humo en proceso (tests)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--api", default="http://localhost:18000")
     parser.add_argument("--mailpit", default="http://localhost:18025")
@@ -312,12 +327,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--report", help="write the JSON report here")
     args = parser.parse_args(argv)
-    import os
-
     steps: list[dict[str, Any]] = []
     ok = True
+    http = http or httpx.Client(base_url=args.api.rstrip("/"), timeout=90.0)
+    mail = mail or MailpitMailbox(args.mailpit, httpx.Client(timeout=10.0))
     try:
-        run(args.api, args.mailpit, args.expect_offer_source, os.getenv(args.service_key_env) or None, steps)
+        run(http, mail, args.expect_offer_source, os.getenv(args.service_key_env) or None, steps)
     except Exception as error:  # noqa: BLE001 — frontera del humo: cualquier fallo se reporta con su paso
         ok = False
         print(f"SMOKE FAILED: {error}", file=sys.stderr)

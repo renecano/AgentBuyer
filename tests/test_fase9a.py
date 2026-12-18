@@ -633,3 +633,15 @@ def test_every_check_detail_is_in_english(client, signed_poster):
     assert identity["detail"] == "Authorized agent."
     spanish = re.compile(r"[áéíóúñ¿¡]|\b(autorizado|mandato|compra|firma)\b", re.IGNORECASE)
     assert [item["detail"] for item in checks if spanish.search(item["detail"])] == []
+
+
+def test_generate_agent_key_main_prints_a_fresh_pair_each_time(capsys, monkeypatch):
+    from scripts import generate_agent_key
+
+    generate_agent_key.main()
+    generate_agent_key.main()
+    lines = capsys.readouterr().out.strip().splitlines()
+    first, second = lines[0].split("=", 1)[1], lines[2].split("=", 1)[1]
+    assert first != second
+    monkeypatch.setenv("AGENT_SIGNING_KEY", first)
+    assert validate_agent_key_config() in lines[1]
